@@ -4,6 +4,28 @@ package org.example.darktableandroid.nativecore
 import org.json.JSONArray
 import org.json.JSONObject
 
+private val filenameVariable = Regex("""\$\((FILE\.BASE_NAME|EXPORT\.EXTENSION)(\^\^|,,)?\)""")
+
+/** The document picker needs a single name. Native storage plugins only see the hashed cache path. */
+internal fun exportFilename(pattern: String, sourceName: String?, extension: String): String? {
+    if(extension.isEmpty() || !extension.all(Char::isLetterOrDigit)) return null
+    if("$(" in pattern.replace(filenameVariable, "")) return null
+    val base = sourceName.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+        .substringBeforeLast('.').ifBlank { "edited" }
+    val name = filenameVariable.replace(pattern) { match ->
+        val value = if(match.groupValues[1] == "FILE.BASE_NAME") base else extension
+        when(match.groupValues[2]) {
+            "^^" -> value.uppercase()
+            ",," -> value.lowercase()
+            else -> value
+        }
+    }.trim()
+    if(name.isEmpty() || name == "." || name == ".." ||
+        name.any { it == '/' || it == '\\' || it.isISOControl() }) return null
+    return if(name.length > extension.length + 1 && name.endsWith(".$extension", ignoreCase = true))
+        name else "$name.$extension"
+}
+
 /** Immutable values captured when the document picker is opened. */
 data class ExportSettings(
     val maxWidth: Int = 0,

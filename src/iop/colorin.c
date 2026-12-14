@@ -17,6 +17,7 @@
 */
 
 #include "bauhaus/bauhaus.h"
+#include "common/math.h"
 #include "common/imagebuf.h"
 #include "common/iop_profile.h"
 #include "common/colormatrices.c"
@@ -800,7 +801,7 @@ static float lerp_lut(const float *const lut, const float v)
   const float f = ft - t;
   const float l1 = lut[t];
   const float l2 = lut[t + 1];
-  return l1 * (1.0f - f) + l2 * f;
+  return mixf(l1, l2, f);
 }
 
 // call only if sure that v<1.0
@@ -816,7 +817,7 @@ static inline float _lerp_lut(const float *const lut, const float v)
   const float f = ft - t;
   const float l1 = lut[t];
   const float l2 = lut[t + 1];
-  return l1 * (1.0f - f) + l2 * f;
+  return mixf(l1, l2, f);
 }
 
 static inline void _apply_tone_curves(dt_aligned_pixel_t pixel,
@@ -1066,7 +1067,7 @@ static inline void _apply_blue_mapping(const float *const in, float *const out)
   out[1] = in[1];
   out[2] = in[2];
 
-  const float YY = out[0] + out[1] + out[2];
+  const float YY = sum3f(out);
   if(YY > 0.0f)
   {
     const float zz = out[2] / YY;

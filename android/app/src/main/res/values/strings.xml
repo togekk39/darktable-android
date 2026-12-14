@@ -42,6 +42,9 @@
   <string name="full_resolution_export">Export uses the original image.</string>
   <string name="export_bit_depth">Bit depth: %1$d</string>
   <string name="export_quality">Quality: %1$d</string>
+  <string name="export_filename_pattern">File name pattern</string>
+  <string name="export_filename_original">Use original name</string>
+  <string name="export_filename_invalid">Enter a file name or a supported pattern without folders.</string>
   <string name="export_format">File format</string>
   <string name="export_size_title">Image size</string>
   <string name="export_size_hint">Use 0 to leave that dimension unrestricted. Aspect ratio is preserved; images are never enlarged.</string>

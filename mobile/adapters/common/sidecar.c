@@ -45,14 +45,7 @@ GList *dt_sidecar_find_duplicates(const char *filename)
 
   gchar *basename = g_path_get_basename(filename);
   const char *extension = strrchr(basename, '.');
-  /* Versioned sidecars insert their number before the image extension. An
-   * extensionless filename can only have an unnumbered sidecar. In particular,
-   * a dot in a parent directory must never be treated as the extension. */
-  if(!extension)
-  {
-    g_free(basename);
-    return files;
-  }
+  if(!extension) extension = basename + strlen(basename);
 
   gchar *directory = g_path_get_dirname(filename);
   GDir *dir = g_dir_open(directory, 0, NULL);

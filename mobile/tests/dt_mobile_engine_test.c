@@ -16,6 +16,12 @@
 #include <string.h>
 #include <unistd.h>
 
+static void selection_changed(GObject *object, gpointer user_data)
+{
+  (void)object;
+  (void)user_data;
+}
+
 /* Keep checks active in Release builds as well as Debug builds. */
 #define CHECK(condition) do { if(!(condition)) { \
   fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #condition); \
@@ -669,6 +675,10 @@ int main(int argc, char **argv)
   /* Android closes its previous document before opening the next one. Verify
    * that dropping the last runtime user does not break the following open. */
   ENGINE_OK(dt_mobile_open(argv[1], &session));
+  /* A failed second GType registration used to leave the new signal sink NULL. */
+  dt_control_signal_connect(darktable.signals, DT_SIGNAL_SELECTION_CHANGED,
+                            G_CALLBACK(selection_changed), &session);
+  CHECK(dt_control_signal_disconnect_all(darktable.signals, &session) == 1);
   ENGINE_OK(dt_mobile_history(session, &curve_json));
   CHECK(strstr(curve_json, "\"position\":0,\"length\":0"));
   dt_mobile_free_buffer(curve_json); curve_json = NULL;

@@ -150,9 +150,17 @@ static void extension_in_basename_only(void)
   g_assert_cmpint(g_mkdir(directory, 0700), ==, 0);
   write_file(directory, "photo.xmp", "<xmp/>");
   write_file(directory, "photo_01.xmp", "<xmp/>");
+  write_file(directory, "photo_100.xmp", "<xmp/>");
+  write_file(directory, "photo_02.raw.xmp", "<xmp/>");
+  write_file(directory, "photo_1.xmp", "<xmp/>");
+  write_file(directory, "photo_01_extra.xmp", "<xmp/>");
   gchar *source = g_build_filename(directory, "photo", NULL);
-  const char *const expected[] = { "photo.xmp", NULL };
+  const char *const expected[] = { "photo.xmp", "photo_01.xmp", "photo_100.xmp", NULL };
   assert_paths(dt_sidecar_find_duplicates(source), directory, expected);
+  gchar *unnumbered = g_build_filename(directory, "photo.xmp", NULL);
+  g_assert_cmpint(g_unlink(unnumbered), ==, 0);
+  g_free(unnumbered);
+  assert_paths(dt_sidecar_find_duplicates(source), directory, expected + 1);
   g_free(source);
   remove_directory(root);
   g_free(directory);

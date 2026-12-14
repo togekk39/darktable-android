@@ -1,6 +1,6 @@
 --- a/src/iop/exposure.c
 +++ b/src/iop/exposure.c
-@@ -867,6 +867,8 @@
+@@ -861,6 +861,8 @@
  
    return _total_adjustment_ev(self, p);
  }

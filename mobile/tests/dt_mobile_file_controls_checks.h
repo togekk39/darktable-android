@@ -121,6 +121,7 @@ static int mobile_file_controls_checks(dt_mobile_session *session)
   CHECK(width == other_width && height == other_height);
   CHECK(memcmp(before, after, (size_t)width * height * 4));
   fprintf(stderr, "file controls: invert raster and restore history\n");
+  CHECK(dt_mobile_set_parameter(session, "exposure", "blend.drawn_invert", 1) == DT_MOBILE_ERROR_INVALID_ARGUMENT);
   ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "blend.raster_invert", 1));
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &inverted, &other_width, &other_height));
   CHECK(width == other_width && height == other_height);

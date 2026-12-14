@@ -6,6 +6,7 @@ Open this `android/` directory in Android Studio. Install Android SDK 35, NDK 27
 The native engine uses the separate [mobile integration layer](../mobile/UPSTREAM_INTEGRATION.md).
 Its Android configuration assembles upstream sources in the build tree and
 keeps the official darktable checkout unchanged.
+See the [Android release notes](RELEASE_NOTES.md) for recent changes.
 
 The Android UI opens one document directly into a fixed split editor: preview
 above, tool controls below, with four persistent bottom tabs and no app-title
@@ -41,6 +42,12 @@ Editing a value commits the original
 module/history and requests an original-engine preview. A completed slider drag
 creates one edit. Image-specific parameter resets and tool settings resets use
 native defaults. Progress and cancellation remain visible beside the preview.
+
+The white balance and color calibration temperature controls have + and −
+buttons. Each tap, arrow key or mouse wheel step changes the reciprocal
+temperature by one mired, about 4 K at 2000 K or 100 K at 10000 K. Dragging
+and numeric entry still use kelvins. White balance applies temperature and tint
+together. **Invert mask** can be set before adding the first drawn shape.
 
 The source policies cover 511 reviewed scalar fields and up to 440 fixed-array
 components across 81 modules. Actual controls depend on sensor type, active
@@ -105,6 +112,14 @@ precision/compression, JPEG quality/subsampling, DPI, built-in output profiles,
 rendering intent and source-metadata copying. Export renders at native image
 resolution; the preview bitmap is not its input. Further optional format and
 custom ICC-file parity is documented separately.
+
+The file name field defaults to `edited`. **Use original name** fills in
+`$(FILE.BASE_NAME).$(EXPORT.EXTENSION)`. The first variable uses the source
+document's display name without its last extension. The second uses the selected
+encoder. Add `^^` or `,,` inside a variable to change its case. For example,
+`$(FILE.BASE_NAME)-edit.$(EXPORT.EXTENSION^^)` suggests `IMG_1234-edit.JPG`
+for `IMG_1234.dng` exported as JPEG. The preview includes the extension once.
+Choose the destination folder separately in the system picker.
 
 ## Native runtime data
 

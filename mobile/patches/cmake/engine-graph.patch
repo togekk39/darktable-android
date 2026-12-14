@@ -40,7 +40,7 @@
  configure_file(
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -274,6 +274,7 @@
+@@ -283,6 +283,7 @@
  endif(WIN32)
  
  set(SOURCES ${SOURCE_FILES} ${HEADER_FILES})
@@ -48,7 +48,7 @@
  
  if(CMAKE_SYSTEM_PROCESSOR STREQUAL "ppc64le")
    include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ppc64le)
-@@ -360,7 +361,9 @@
+@@ -369,7 +370,9 @@
  add_definitions("-DGDK_VERSION_MIN_REQUIRED=GDK_VERSION_3_24")
  #add_definitions("-DGDK_VERSION_MAX_ALLOWED=GDK_VERSION_MIN_REQUIRED")
  include_directories(SYSTEM ${GTK3_INCLUDE_DIRS})
@@ -59,7 +59,7 @@
  
  if(USE_WAYLAND)
    find_package(PkgConfig)
-@@ -534,7 +537,15 @@
+@@ -543,7 +546,15 @@
  # For now we use the LibRaw submodule
  if(USE_LIBRAW)
    if(DONT_USE_INTERNAL_LIBRAW)
@@ -76,7 +76,7 @@
      if(libraw_FOUND)
        message(STATUS "Using system LibRaw")
        list(APPEND LIBS ${libraw_LIBRARY})
-@@ -1321,10 +1332,12 @@
+@@ -1335,10 +1346,12 @@
  endif(WIN32)
  
  # Compile views modules
@@ -89,7 +89,7 @@
  
  # Compile darkroom modules
  add_subdirectory(iop ${DARKTABLE_LIBDIR}/plugins)
-@@ -1332,6 +1345,7 @@
+@@ -1346,6 +1359,7 @@
  # Compile export modules
  add_subdirectory(imageio ${DARKTABLE_LIBDIR}/plugins/imageio)
  
@@ -97,7 +97,7 @@
  if(HAVE_OPENCL)
    # have a small test program, to be run as root on some systems to enable the driver to run cl stuff
    add_subdirectory(cltest)
-@@ -1384,6 +1398,7 @@
+@@ -1398,6 +1412,7 @@
  install(TARGETS darktable DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT DTApplication)
  
  InstallDependencyFiles()

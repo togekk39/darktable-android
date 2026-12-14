@@ -170,12 +170,13 @@ private fun MobileRawApp(sourceIntent: SourceIntent?, onSourceSelected: (Uri, In
                 showHeader = false, onWhiteBalancePreset = editor::setWhiteBalancePreset)
         }
         if(exportSettings && ready != null && selectedFormat != null) ExportDialog(
+            sourceName = ready.sourceName,
             formats = ready.exportFormats,
             initialFormatId = selectedFormat.id,
             initialSettings = ExportSettings.fromNativeArray(chosenSettings) ?: ExportSettings(),
             enabled = !busy,
             onDismiss = { exportSettings = false },
-            onChoose = { format, settings ->
+            onChoose = { format, settings, filename ->
                 exportSettings = false
                 formatId = format.id
                 chosenSettings = settings.toNativeArray()
@@ -191,7 +192,7 @@ private fun MobileRawApp(sourceIntent: SourceIntent?, onSourceSelected: (Uri, In
                 exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = format.mimeType
-                    putExtra(Intent.EXTRA_TITLE, "edited.${format.extension}")
+                    putExtra(Intent.EXTRA_TITLE, filename)
                 })
             },
         )
@@ -303,7 +304,10 @@ internal fun ModuleControls(
                     Text(stringResource(R.string.module_adjustments), style = MaterialTheme.typography.titleSmall)
                     adjustments.forEach { parameter ->
                         key(parameter.name, controlIdentity) {
-                            ParameterControl(parameter, editable) { onParameter(module.operation, parameter.name, it) }
+                            ParameterControl(parameter, editable,
+                                kelvin = operation == "channelmixerrgb" && parameter.name == "temperature") {
+                                onParameter(module.operation, parameter.name, it)
+                            }
                         }
                     }
                 }
@@ -361,7 +365,8 @@ internal fun ModuleControls(
 }
 
 @Composable
-internal fun ParameterControl(parameter: ModuleParameter, editable: Boolean, onValue: (Double) -> Unit) {
+internal fun ParameterControl(parameter: ModuleParameter, editable: Boolean, kelvin: Boolean = false,
+                              onValue: (Double) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when {
             parameter.type == "action" -> Button(shape = MaterialTheme.shapes.small,
@@ -396,7 +401,7 @@ internal fun ParameterControl(parameter: ModuleParameter, editable: Boolean, onV
                 val parsed = parameter.parseNumericInput(draft)
                 parameter.sliderBounds()?.let { bounds ->
                     ParameterSlider(parameter.label, parsed ?: parameter.value, bounds.start, bounds.endInclusive,
-                        editable, onValue = { draft = parameter.sliderInput(it) }, onFinished = {
+                        editable, kelvin = kelvin, onValue = { draft = parameter.sliderInput(it) }, onFinished = {
                             // One history/preview operation per completed drag. Reads the current
                             // state directly, including accessibility SetProgress actions.
                             parameter.parseNumericInput(draft)?.takeIf { it != parameter.value }?.let(onValue)

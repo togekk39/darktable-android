@@ -37,11 +37,28 @@ static int mobile_mask_controls_checks(dt_mobile_session *session)
   char x[96], radius[96], remove[96];
   ENGINE_OK(dt_mobile_modules(session, &initial));
   CHECK(module_has(initial, "exposure", "\"name\":\"mask.add.circle\""));
+  CHECK(parameter_equals(initial, "exposure", "blend.drawn_invert", 0));
+  CHECK(dt_mobile_set_parameter(session, "exposure", "blend.drawn_invert", .5) == DT_MOBILE_ERROR_INVALID_ARGUMENT);
   ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "exposure", 1));
   ENGINE_OK(dt_mobile_modules(session, &baseline));
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &uniform, &width, &height));
   dt_mobile_free_buffer(uniform); uniform = NULL;
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &uniform, &width, &height));
+  /* Invert before creating the first element. The effect must match toggling
+   * a populated group, and undo must restore the original unmasked state. */
+  ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "blend.drawn_invert", 1));
+  ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "mask.add.circle", 1));
+  ENGINE_OK(dt_mobile_modules(session, &metadata));
+  CHECK(parameter_equals(metadata, "exposure", "blend.drawn_invert", 1));
+  dt_mobile_free_buffer(metadata); metadata = NULL;
+  ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &restored, &other_width, &other_height));
+  CHECK(width == other_width && height == other_height);
+  CHECK(memcmp(uniform, restored, (size_t)width * height * 4));
+  ENGINE_OK(dt_mobile_undo(session));
+  ENGINE_OK(dt_mobile_undo(session));
+  ENGINE_OK(dt_mobile_modules(session, &metadata));
+  CHECK(!strcmp(baseline, metadata));
+  dt_mobile_free_buffer(metadata); metadata = NULL;
   ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "mask.add.circle", 1));
   ENGINE_OK(dt_mobile_modules(session, &created));
   const int32_t id = mobile_test_mask_id(created, "exposure");
@@ -54,6 +71,14 @@ static int mobile_mask_controls_checks(dt_mobile_session *session)
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &masked, &other_width, &other_height));
   CHECK(width == other_width && height == other_height);
   CHECK(memcmp(uniform, masked, (size_t)width * height * 4));
+  CHECK(memcmp(masked, restored, (size_t)width * height * 4));
+  ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "blend.drawn_invert", 1));
+  ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &moved, &other_width, &other_height));
+  CHECK(width == other_width && height == other_height);
+  CHECK(!memcmp(moved, restored, (size_t)width * height * 4));
+  dt_mobile_free_buffer(restored); restored = NULL;
+  dt_mobile_free_buffer(moved); moved = NULL;
+  ENGINE_OK(dt_mobile_undo(session));
   ENGINE_OK(dt_mobile_history(session, &history));
   CHECK(dt_mobile_set_parameter(session, "exposure", radius, 0) == DT_MOBILE_ERROR_INVALID_ARGUMENT);
   CHECK(dt_mobile_set_parameter(session, "exposure", x, 1.1) == DT_MOBILE_ERROR_INVALID_ARGUMENT);

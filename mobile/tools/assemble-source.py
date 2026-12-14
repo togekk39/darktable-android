@@ -20,14 +20,12 @@ def safe_path(name):
     return Path(*path.parts)
 
 
-def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def apply_patch(original, patch, filename):
+def apply_patch(original, patch, filename, *, reverse=False):
     """Apply unified hunks at their exact line and context; never search or fuzz."""
     lines = original.splitlines(keepends=True)
     diff = patch.splitlines(keepends=True)
+    old, new = (3, 1) if reverse else (1, 3)
+    removed, added = ("+", "-") if reverse else ("-", "+")
     result, cursor, index = [], 0, 0
     seen = False
     while index < len(diff):
@@ -36,13 +34,13 @@ def apply_patch(original, patch, filename):
             index += 1
             continue
         seen = True
-        start = int(header[1]) - 1 if int(header[1]) else 0
-        old_count = int(header[2]) if header[2] is not None else 1
-        new_count = int(header[4]) if header[4] is not None else 1
+        start = max(0, int(header[old]) - 1)
+        old_count = int(header[old + 1] or 1)
+        new_count = int(header[new + 1] or 1)
         if start < cursor or start > len(lines):
             raise IntegrationError(f"{filename}: invalid or overlapping patch hunk")
         result.extend(lines[cursor:start])
-        new_start = int(header[3]) - 1 if int(header[3]) else 0
+        new_start = max(0, int(header[new]) - 1)
         if new_start != len(result):
             raise IntegrationError(f"{filename}: inconsistent new hunk position")
         cursor = start
@@ -54,12 +52,12 @@ def apply_patch(original, patch, filename):
                 raise IntegrationError(f"{filename}: non-newline patch unsupported")
             if not item or item[0] not in " +-":
                 break
-            if item[0] in " -":
+            if item[0] != added:
                 if cursor >= len(lines) or lines[cursor] != item[1:]:
                     raise IntegrationError(f"{filename}:{cursor + 1}: upstream patch context changed; review required")
                 cursor += 1
                 old_seen += 1
-            if item[0] in " +":
+            if item[0] != removed:
                 result.append(item[1:])
                 new_seen += 1
             index += 1
@@ -104,12 +102,40 @@ def assemble(source, output, manifest, integration, verify_only=False):
         additions = set(tracked.rstrip("\0").split("\0")) - expected
         if additions:
             raise IntegrationError(f"unreviewed upstream files: {', '.join(sorted(additions))}; update the reviewed inventory")
+    patches = []
+    backports = {}
+    for patch in sorted((integration / "patches").glob("*/*.patch")):
+        sections = list(patch_sections(patch.read_text()))
+        if not sections:
+            raise IntegrationError(f"{patch}: no unified patch file headers")
+        for relative, section in sections:
+            if relative.as_posix() not in lock["files"]:
+                raise IntegrationError(f"{relative}: patched source is missing from upstream lock")
+            if patch.parent.name == "backports":
+                if relative in backports:
+                    raise IntegrationError(f"{relative}: combine backports for the same file")
+                backports[relative] = section
+            else:
+                patches.append((relative, section))
     # Validate before writing any generated sources. Header and policy hashes
     # catch API changes even when the patched function itself did not change.
+    patched = {}
     for name, digest in lock["files"].items():
-        path = source / safe_path(name)
-        if not path.is_file() or sha256(path) != digest:
-            raise IntegrationError(f"{name}: differs from reviewed upstream {lock['upstream']['commit']}; review integration and update mobile/upstream-lock.json")
+        relative = safe_path(name)
+        path = source / relative
+        data = path.read_bytes() if path.is_file() else None
+        if data is not None and hashlib.sha256(data).hexdigest() == digest:
+            if relative in backports:
+                patched[relative] = apply_patch(data.decode(), backports[relative], name)
+            continue
+        # The fork may already contain the shared fix. Only accept it if
+        # undoing the exact patch restores the entire pinned upstream file.
+        if data is not None and relative in backports:
+            original = apply_patch(data.decode(), backports[relative], name, reverse=True)
+            if hashlib.sha256(original.encode()).hexdigest() == digest:
+                patched[relative] = data.decode()
+                continue
+        raise IntegrationError(f"{name}: differs from reviewed upstream {lock['upstream']['commit']}; review integration and update mobile/upstream-lock.json")
     submodule_files = {}
     for name, revision in lock["submodules"].items():
         src = source / safe_path(name)
@@ -133,17 +159,9 @@ def assemble(source, output, manifest, integration, verify_only=False):
         raise IntegrationError(f"source-view ownership changed: {output}")
     output.mkdir(parents=True, exist_ok=True)
     marker.write_text(str(source) + "\n")
-    patched = {}
-    for patch in sorted((integration / "patches").glob("*/*.patch")):
-        sections = list(patch_sections(patch.read_text()))
-        if not sections:
-            raise IntegrationError(f"{patch}: no unified patch file headers")
-        for relative, section in sections:
-            name = relative.as_posix()
-            if name not in lock["files"]:
-                raise IntegrationError(f"{name}: patched source is missing from upstream lock")
-            original = patched.get(relative, (source / relative).read_text())
-            patched[relative] = apply_patch(original, section, name)
+    for relative, section in patches:
+        original = patched[relative] if relative in patched else (source / relative).read_text()
+        patched[relative] = apply_patch(original, section, relative.as_posix())
     expected = set()
     # Copy the official file inventory, including unchanged code and data.
     # Copies prevent build-system writes from ever reaching the checkout.

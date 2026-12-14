@@ -39,6 +39,13 @@ static gboolean mobile_blending_classic_editor(dt_iop_module_t *module)
     || !dt_is_valid_maskid(dt_develop_blend_mask_group_id(module, p));
 }
 
+static gboolean mobile_drawn_invert_available(dt_iop_module_t *module)
+{
+  const dt_develop_blend_params_t *p = module->blend_params;
+  return !(module->flags() & IOP_FLAGS_NO_MASKS) && !(p->mask_mode & DEVELOP_MASK_RASTER)
+    && !dt_develop_blend_mask_locked(p) && mobile_blending_classic_editor(module);
+}
+
 static gboolean mobile_blending_mode_allowed(dt_develop_blend_colorspace_t colorspace, uint32_t mode)
 {
   switch(mode)
@@ -237,6 +244,10 @@ static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter
   append_mobile_blend_number(description, "blend.reverse", "reverse blend order", "bool",
                              !!(p->blend_mode & DEVELOP_BLEND_REVERSE), 0, 1,
                              !!(d->blend_mode & DEVELOP_BLEND_REVERSE));
+  if(mobile_drawn_invert_available(module))
+    append_mobile_blend_number(description, "blend.drawn_invert", "invert mask", "bool",
+                               !!(p->mask_combine & DEVELOP_COMBINE_MASKS_POS), 0, 1,
+                               !!(d->mask_combine & DEVELOP_COMBINE_MASKS_POS));
   if(mobile_blending_fulcrum_available(module))
     append_mobile_blend_number(description, "blend.fulcrum", "blend fulcrum (EV)", "float",
                                p->blend_parameter, -18, 18, d->blend_parameter);
@@ -296,6 +307,14 @@ static int update_mobile_blending_parameter(dt_iop_module_t *module, const char 
       if(value != 0 && value != 1) return -1;
       if(value) p.blend_mode |= DEVELOP_BLEND_REVERSE;
       else p.blend_mode &= ~DEVELOP_BLEND_REVERSE;
+    }
+    else if(!strcmp(parameter, "blend.drawn_invert"))
+    {
+      if(!mobile_drawn_invert_available(module) || (value != 0 && value != 1)) return -1;
+      /* The first shape inherits this bit. Upstream migration transfers it to
+       * the group output while keeping individual shape polarities intact. */
+      if(value) p.mask_combine |= DEVELOP_COMBINE_MASKS_POS;
+      else p.mask_combine &= ~DEVELOP_COMBINE_MASKS_POS;
     }
     else if(!strcmp(parameter, "blend.mode"))
     {

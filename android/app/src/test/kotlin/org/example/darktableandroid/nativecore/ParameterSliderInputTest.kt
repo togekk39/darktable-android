@@ -9,6 +9,19 @@ class ParameterSliderInputTest {
     private fun exposure(value: Double = 0.0) = ModuleParameter("exposure", "Exposure", "float", value,
         -18.0, 18.0, emptyList(), sliderMinimum = -3.0, sliderMaximum = 4.0, defaultValue = 0.0)
 
+    @Test fun equalMiredStepsChangeMoreKelvinsAtHigherTemperatures() {
+        assertEquals(2004.0, stepKelvin(2000.0, 1, 1901.0, 25000.0), 0.0)
+        assertEquals(5025.0, stepKelvin(5000.0, 1, 1901.0, 25000.0), 0.0)
+        assertEquals(4975.0, stepKelvin(5000.0, -1, 1901.0, 25000.0), 0.0)
+        assertEquals(10101.0, stepKelvin(10000.0, 1, 1901.0, 25000.0), 0.0)
+    }
+
+    @Test fun temperatureStepsStayWithinTheSelectedModulesRange() {
+        assertEquals(1667.0, stepKelvin(1668.0, -1, 1667.0, 25000.0), 0.0)
+        assertEquals(1901.0, stepKelvin(1901.0, -1, 1901.0, 25000.0), 0.0)
+        assertEquals(25000.0, stepKelvin(24999.0, 1, 1901.0, 25000.0), 0.0)
+    }
+
     @Test fun desktopSoftRangeDoesNotRestrictPreciseInput() {
         val control = exposure()
         assertEquals(-3.0..4.0, control.sliderBounds())

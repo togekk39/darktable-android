@@ -164,7 +164,7 @@ private fun WhiteBalanceTemperatureEditor(temperature: WhiteBalanceTemperature, 
             !it.isFinite() || it !in temperature.minKelvin..temperature.maxKelvin
         } != false, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
     ParameterSlider(stringResource(R.string.white_balance_kelvin), kelvin.toEditorDoubleOrNull(),
-        temperature.minKelvin, temperature.maxKelvin, editable, onValue = { kelvin = it.toString() })
+        temperature.minKelvin, temperature.maxKelvin, editable, kelvin = true, onValue = { kelvin = it.toString() })
     OutlinedTextField(value = tint, onValueChange = { tint = it },
         label = { Text(stringResource(R.string.white_balance_tint)) }, enabled = editable, singleLine = true,
         modifier = Modifier.fillMaxWidth(), isError = tint.toEditorDoubleOrNull()?.let {

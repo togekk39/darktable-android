@@ -123,7 +123,7 @@ resolution, regional/script fallback, platform language storage, legacy resource
 wrapping, System-default restoration, the Settings menu, gettext parsing/context
 and display-only binding preservation, and decimal-comma inputs with original
 native validation. All pass in Debug and Release. Each of the three translated
-resource sets covers all 352 translatable default strings, with matching format
+resource sets covers all 357 translatable default strings, with matching format
 arguments. A separate probe compiled the actual Kotlin gettext reader and loaded
 the complete `zh_TW`, `zh_CN` and `es` desktop MO files, verifying exposure,
 orientation, white balance, its context-sensitive presets and unknown-label

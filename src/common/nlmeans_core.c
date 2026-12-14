@@ -152,7 +152,7 @@ static inline float pixel_difference(
     const float diff = pix1[i] - pix2[i];
     sum[i] = diff * diff * norm[i];
   }
-  return sum[0] + sum[1] + sum[2];
+  return sum3f(sum);
 }
 
 // optimized: pixel_difference(pix1, pix2, norm) - pixel_difference(pix3, pix4, norm)
@@ -170,7 +170,7 @@ static inline float diff_of_pixels_diff(
     const float diff2 = pix3[i] - pix4[i];
     sum[i] = (diff1 * diff1 - diff2 * diff2) * norm[i];
   }
-  return sum[0] + sum[1] + sum[2];
+  return sum3f(sum);
 }
 
 #if defined(CACHE_PIXDIFFS)
@@ -420,7 +420,7 @@ static void _nlmeans_denoise(
               {
                 out[4*col+c] += pixel[c] * wt;
               }
-              _mm_prefetch(in+4*col+offset+stride,_MM_HINT_T0);	// try to ensure next row is ready in time
+              DT_PREFETCH_T0(in+4*col+offset+stride);	// try to ensure next row is ready in time
             }
           }
           else
@@ -438,7 +438,7 @@ static void _nlmeans_denoise(
               {
                 out[4*col+c] += pixel[c] * wt;
               }
-              _mm_prefetch(in+4*col+offset+stride,_MM_HINT_T0);	// try to ensure next row is ready in time
+              DT_PREFETCH_T0(in+4*col+offset+stride);	// try to ensure next row is ready in time
             }
           }
           const int pcol_min = chunk_left - MIN(radius,MIN(chunk_left,chunk_left+scol));
@@ -451,12 +451,12 @@ static void _nlmeans_denoise(
             {
               const float *const bot_px = bot_row + 4*col;
               const float diff = pixel_difference(bot_px,bot_px+offset,params->norm);
-              _mm_prefetch(bot_px+stride, _MM_HINT_T0);
+              DT_PREFETCH_T0(bot_px+stride);
 #ifdef CACHE_PIXDIFFS
               set_pixdiff(col_sums,radius,row+radius+1,col,diff);
 #endif
               col_sums[col] += diff;
-              _mm_prefetch(bot_px+offset+stride, _MM_HINT_T0);
+              DT_PREFETCH_T0(bot_px+offset+stride);
             }
           }
           else if(row < row_bot)
@@ -472,16 +472,16 @@ static void _nlmeans_denoise(
               const float *const bot_px = bot_row + 4*col;
               const float diff = pixel_difference(bot_px,bot_px+offset,params->norm);
               col_sums[col] += diff - get_pixdiff(col_sums,radius,row-radius,col);
-              _mm_prefetch(bot_px+stride, _MM_HINT_T0);
+              DT_PREFETCH_T0(bot_px+stride);
               set_pixdiff(col_sums,radius,row+1+radius,col,diff);
 #else
               const float *const top_px = top_row + 4*col;
               const float *const bot_px = bot_row + 4*col;
               const float diff = diff_of_pixels_diff(bot_px,bot_px+offset,top_px,top_px+offset,params->norm);
-              _mm_prefetch(bot_px+stride, _MM_HINT_T0);
+              DT_PREFETCH_T0(bot_px+stride);
               col_sums[col] += diff;
 #endif /* CACHE_PIXDIFFS */
-              _mm_prefetch(bot_px+offset+stride, _MM_HINT_T0);
+              DT_PREFETCH_T0(bot_px+offset+stride);
             }
           }
           else if(row >= row_top && row + 1 < row_max) // don't bother updating if last iteration
@@ -688,7 +688,7 @@ static inline cl_int nlmeans_cl_accu(
 {
   return dt_opencl_enqueue_kernel_2d_args(devid, kernel, width, height,
     CLARG(dev_in), CLARG(dev_out), CLARG(dev_U4_tt), CLARG(width), CLARG(height), CLARRAY(2, q),
-    CLARG(border));
+    CLARG(border), CLARGINT(0));
 }
 
 int nlmeans_denoise_cl(

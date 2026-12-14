@@ -739,23 +739,18 @@ static void _collection_updated_callback(gpointer instance,
 
 static void _raise_signal_tag_changed(dt_lib_module_t *self)
 {
-  dt_lib_tagging_t *d = self->data;
-  // when collection is on tag any attach & detach becomes very slow
-  // speeding up when jumping from tag collection to the other
-  // the cost is that tag collection doesn't reflect the tag changes real time
-  if(!d->collection[0])
-  {
-    // raises change only for other modules
-    dt_control_signal_block_by_func(darktable.signals,
-                                    G_CALLBACK(_collection_updated_callback), self);
-    dt_control_signal_block_by_func(darktable.signals,
+  // raises change only for other modules; blocking the collection
+  // callback keeps the "go back to work" collection when the tag
+  // collection gets reloaded
+  dt_control_signal_block_by_func(darktable.signals,
+                                  G_CALLBACK(_collection_updated_callback), self);
+  dt_control_signal_block_by_func(darktable.signals,
+                                  G_CALLBACK(_lib_tagging_tags_changed_callback), self);
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_TAG_CHANGED);
+  dt_control_signal_unblock_by_func(darktable.signals,
                                     G_CALLBACK(_lib_tagging_tags_changed_callback), self);
-    DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_TAG_CHANGED);
-    dt_control_signal_unblock_by_func(darktable.signals,
-                                      G_CALLBACK(_lib_tagging_tags_changed_callback), self);
-    dt_control_signal_unblock_by_func(darktable.signals,
-                                      G_CALLBACK(_collection_updated_callback), self);
-  }
+  dt_control_signal_unblock_by_func(darktable.signals,
+                                    G_CALLBACK(_collection_updated_callback), self);
 }
 
 // find a tag on the tree
@@ -1497,9 +1492,12 @@ static void _pop_menu_attached(GtkWidget *treeview,
   GtkTreePath *path = gtk_tree_model_get_path(model, &iter);
   GtkTreeViewColumn *column = gtk_tree_view_get_column(GTK_TREE_VIEW(treeview), DT_LIB_TAGGING_COL_ID);
   gtk_tree_view_get_background_area(GTK_TREE_VIEW(treeview), path, column, &rect);
+  gtk_tree_path_free(path);
 
   // popup the menu
   GtkWidget *popover_menu = dt_gui_popover_menu_from_model(treeview, menu);
+  if(section != menu)
+    g_object_unref(section);
   g_object_unref(menu);
   gtk_popover_set_pointing_to(GTK_POPOVER(popover_menu), &rect);
   gtk_popover_popup(GTK_POPOVER(popover_menu));
@@ -2640,14 +2638,19 @@ static void _pop_menu_dictionary(GtkWidget *treeview,
 
     if(d->tree_flag && !tagid)
     {
+      if(section != menu)
+        g_object_unref(section);
+
       section = g_menu_new();
       g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
-
       g_menu_append(section, _("set as tag"), "tags_dictionary.setastag");
     }
 
     if(!d->suggestion_flag)
     {
+      if(section != menu)
+        g_object_unref(section);
+
       section = g_menu_new();
       g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
     }
@@ -2667,6 +2670,9 @@ static void _pop_menu_dictionary(GtkWidget *treeview,
     }
     if(count || d->collection[0])
     {
+      if(section != menu)
+        g_object_unref(section);
+
       section = g_menu_new();
       g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
 
@@ -2681,9 +2687,12 @@ static void _pop_menu_dictionary(GtkWidget *treeview,
     GtkTreePath *path = gtk_tree_model_get_path(model, &iter);
     GtkTreeViewColumn *column = gtk_tree_view_get_column(GTK_TREE_VIEW(treeview), DT_LIB_TAGGING_COL_ID);
     gtk_tree_view_get_background_area(GTK_TREE_VIEW(treeview), path, column, &rect);
+    gtk_tree_path_free(path);
 
     // popup the menu
     GtkWidget *popover_menu = dt_gui_popover_menu_from_model(treeview, menu);
+    if(section != menu)
+      g_object_unref(section);
     g_object_unref(menu);
     gtk_popover_set_pointing_to(GTK_POPOVER(popover_menu), &rect);
     gtk_popover_popup(GTK_POPOVER(popover_menu));

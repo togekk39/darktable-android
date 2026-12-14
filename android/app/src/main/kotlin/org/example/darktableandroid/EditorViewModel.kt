@@ -59,6 +59,7 @@ sealed interface EditorState {
         val toneSample: ToneEqualizerSample? = null,
         val previewCurrent: Boolean = true,
         val maskPhotoSelection: MaskPhotoSelection? = null,
+        val sourceName: String? = null,
     ) : EditorState
     data class Failed(val source: Uri?, val message: String) : EditorState
     enum class Stage { COPYING, DECODING, RENDERING, SAMPLING, MASK_LOADING, TONE_ADJUSTING, EDITING, EXPORTING, CANCELLING }
@@ -138,7 +139,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val handle = active.handle()
                     EditorState.Ready(uri, request, render(handle), parseModules(NativeCore.listModules(handle)),
                         parseExportFormats(NativeCore.listExportFormats(handle)),
-                        history = parseEditHistory(NativeCore.history(handle)))
+                        history = parseEditHistory(NativeCore.history(handle)), sourceName = cached.displayName)
                 }
                 ensureActive()
                 if(request == generation.get()) {

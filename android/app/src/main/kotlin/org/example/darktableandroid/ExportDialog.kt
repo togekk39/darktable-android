@@ -13,21 +13,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import org.example.darktableandroid.nativecore.*
 
 @Composable
 internal fun ExportDialog(
+    sourceName: String?,
     formats: List<ExportFormat>,
     initialFormatId: String,
     initialSettings: ExportSettings,
     enabled: Boolean,
     onDismiss: () -> Unit,
-    onChoose: (ExportFormat, ExportSettings) -> Unit,
+    onChoose: (ExportFormat, ExportSettings, String) -> Unit,
 ) {
     if(formats.isEmpty()) return
     var selectedId by rememberSaveable { mutableStateOf(initialFormatId) }
     var storedSettings by rememberSaveable { mutableStateOf(initialSettings.toNativeArray()) }
     val format = formats.firstOrNull { it.id == selectedId } ?: formats.first()
+    var pattern by rememberSaveable(sourceName) { mutableStateOf("edited") }
+    val filename = exportFilename(pattern, sourceName, format.extension)
     val options = format.options
     val stored = ExportSettings.fromNativeArray(storedSettings) ?: ExportSettings()
     val settings = options?.compatibleSettings(stored) ?: ExportSettings(quality = stored.quality)
@@ -39,6 +43,9 @@ internal fun ExportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // Give the text fields stable width constraints while the name and preview change.
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 24.dp),
         title = { Text(stringResource(R.string.export)) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
@@ -50,6 +57,16 @@ internal fun ExportDialog(
                     storedSettings = (next.options?.compatibleSettings(settings)
                         ?: ExportSettings(quality = settings.quality)).toNativeArray()
                     selectedId = id
+                }
+                OutlinedTextField(value = pattern, onValueChange = { pattern = it },
+                    label = { Text(stringResource(R.string.export_filename_pattern)) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = enabled,
+                    isError = filename == null,
+                    supportingText = { Text(filename ?: stringResource(R.string.export_filename_invalid)) })
+                if(!sourceName.isNullOrBlank()) {
+                    TextButton(onClick = { pattern = "$(FILE.BASE_NAME).$(EXPORT.EXTENSION)" }, enabled = enabled) {
+                        Text(stringResource(R.string.export_filename_original))
+                    }
                 }
                 if(options == null) {
                     // Older metadata still supports the original quality-only path.
@@ -123,7 +140,8 @@ internal fun ExportDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onChoose(format, settings) }, enabled = enabled && invalidFields.isEmpty()
+            TextButton(onClick = { filename?.let { onChoose(format, settings, it) } },
+                enabled = enabled && filename != null && invalidFields.isEmpty()
                 && (options?.isValid(settings) ?: true)) { Text(stringResource(R.string.choose_destination)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },

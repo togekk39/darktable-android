@@ -57,6 +57,42 @@ class SourceAssemblyTests(unittest.TestCase):
             self.assemble()
         self.assertFalse(self.output.exists())
 
+    def add_backport(self):
+        directory = self.integration / "patches/backports"
+        directory.mkdir()
+        (directory / "fix.patch").write_text(
+            "--- a/core.c\n+++ b/core.c\n@@ -3 +3,2 @@\n-  return 1;\n+  check();\n+  return 2;\n")
+        self.patch.write_text(
+            "--- a/core.c\n+++ b/core.c\n@@ -3,2 +3,3 @@\n   check();\n+  adapter();\n   return 2;\n")
+        return self.original.replace("return 1;", "check();\n  return 2;")
+
+    def test_backport_applied_once_before_mobile_hooks(self):
+        fixed = self.add_backport()
+        for contents in (self.original, fixed):
+            with self.subTest(contents=contents):
+                (self.source / "core.c").write_text(contents)
+                self.assemble()
+                self.assertEqual((self.output / "core.c").read_text(),
+                                 fixed.replace("return 2;", "adapter();\n  return 2;"))
+                self.assertEqual((self.source / "core.c").read_text(), contents)
+
+    def test_backport_does_not_allow_other_changes(self):
+        fixed = self.add_backport()
+        for contents in (fixed.replace("check();", "other();"), fixed + "// extra\n"):
+            with self.subTest(contents=contents):
+                (self.source / "core.c").write_text(contents)
+                with self.assertRaises(assembly.IntegrationError):
+                    assembly.assemble(self.source, self.output, self.lock, self.integration, verify_only=True)
+                with self.assertRaises(assembly.IntegrationError):
+                    self.assemble()
+                self.assertFalse(self.output.exists())
+
+    def test_mobile_hook_cannot_be_preapplied(self):
+        (self.source / "core.c").write_text(self.original.replace("return 1;", "adapter();\n  return 1;"))
+        with self.assertRaisesRegex(assembly.IntegrationError, "differs from reviewed"):
+            self.assemble()
+        self.assertFalse(self.output.exists())
+
     def test_no_fuzzy_or_offset_application(self):
         self.patch.write_text(self.patch.read_text().replace(" int upstream(void)", " int old_api(void)"))
         with self.assertRaisesRegex(assembly.IntegrationError, "context changed"):

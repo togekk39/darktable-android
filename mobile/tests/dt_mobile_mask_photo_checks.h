@@ -172,14 +172,27 @@ static int mobile_mask_photo_checks(dt_mobile_session *session)
   ENGINE_OK(dt_mobile_mask_place_photo(session, "exposure", id, 0, .375, .625)); edits++;
   ENGINE_OK(dt_mobile_modules(session, &metadata));
   const double flip_scale = fmin(1., fmin(95. / original_height, 73. / (original_width * 2)));
+  /* The flipped axis spans 36.5 preview pixels. Flip rounds its last pixel
+   * to 36 even though the visible output width is floored to 36. */
+  const double mirror_axis = round(original_height * flip_scale - 1.);
+  const double input_y = (mirror_axis - .375 * other_width) / flip_scale;
   CHECK(fabs(mobile_mask_photo_test_value(metadata, "exposure", center_x)
     - .625 * other_height / flip_scale / (original_width * 2)) < 1e-6);
   CHECK(fabs(mobile_mask_photo_test_value(metadata, "exposure", center_y)
-    - (1. - .375 * other_width / flip_scale / original_height)) < 1e-6);
+    - input_y / original_height) < 1e-6);
   dt_mobile_free_buffer(metadata); metadata = NULL;
   ENGINE_OK(dt_mobile_mask_photo_points(session, "exposure", &points));
   CHECK(mobile_mask_photo_test_handle(points, id, 0, &px, &py, &visible));
   CHECK(visible && fabs(px - .375) < 1e-6 && fabs(py - .625) < 1e-6);
+  dt_mobile_free_buffer(points); points = NULL;
+  /* The same stored point must move to the new pixel axis on resize. */
+  ENGINE_OK(dt_mobile_render_preview(session, 96, 72, &restored, &other_width, &other_height));
+  dt_mobile_free_buffer(restored); restored = NULL;
+  ENGINE_OK(dt_mobile_mask_photo_points(session, "exposure", &points));
+  CHECK(mobile_mask_photo_test_handle(points, id, 0, &px, &py, &visible));
+  const double resized_scale = 72. / (original_width * 2);
+  const double expected_x = (round(original_height * resized_scale - 1.) - input_y * resized_scale) / other_width;
+  CHECK(visible && fabs(px - expected_x) < 1e-6 && fabs(py - .625) < 1e-6);
   dt_mobile_free_buffer(points); points = NULL;
   for(int index = 0; index < 4; index++) { ENGINE_OK(dt_mobile_undo(session)); edits--; }
 
