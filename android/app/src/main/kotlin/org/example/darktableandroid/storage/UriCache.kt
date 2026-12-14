@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 class UriCache(private val context: Context, private val maxBytes: Long = 512L * 1024 * 1024) {
-    data class CachedSource(val file: File, val sha256: String)
+    data class CachedSource(val file: File, val sha256: String, val displayName: String?)
 
     private companion object {
         // Every instance writes to the same cache directory within this process.
@@ -27,7 +27,8 @@ class UriCache(private val context: Context, private val maxBytes: Long = 512L *
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only content URIs are accepted" }
         val directory = File(context.cacheDir, "raw-sources").apply { mkdirs() }
         pruneCache(directory, maxBytes)
-        val extension = safeExtension(displayName(uri))
+        val name = displayName(uri)
+        val extension = safeExtension(name)
         val temporary = File.createTempFile("incoming-", ".$extension.part", directory)
         val digest = MessageDigest.getInstance("SHA-256")
         try {
@@ -50,7 +51,7 @@ class UriCache(private val context: Context, private val maxBytes: Long = 512L *
             val stable = File(directory, "$hash.$extension")
             if (!stable.exists()) check(temporary.renameTo(stable)) { "Unable to finalize cached source" } else temporary.delete()
             pruneCache(directory, maxBytes, stable)
-            CachedSource(stable, hash)
+            CachedSource(stable, hash, name)
         } catch (failure: Throwable) { temporary.delete(); throw failure }
     }
 

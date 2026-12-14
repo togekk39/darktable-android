@@ -3,6 +3,12 @@ package org.example.darktableandroid.nativecore
 
 import kotlin.math.round
 
+/** One mired per step, rounded to the whole kelvins shown by both upstream controls. */
+internal fun stepKelvin(value: Double, direction: Int, minimum: Double, maximum: Double): Double {
+    val inverse = 1.0 / value - direction * 1e-6
+    return if(inverse <= 1.0 / maximum) maximum else round(1.0 / inverse).coerceIn(minimum, maximum)
+}
+
 /** Desktop soft bounds only affect dragging; precise input keeps the native hard bounds. */
 internal fun ModuleParameter.sliderBounds(): ClosedFloatingPointRange<Double>? {
     val low = minimum?.takeIf { it.isFinite() } ?: return null

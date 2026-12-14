@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExportSettingsTest {
+    @Test fun exportNamesUseTheOriginalDocumentAndSelectedEncoder() {
+        val pattern = "$(FILE.BASE_NAME).$(EXPORT.EXTENSION^^)"
+        assertEquals("IMG_1234.JPG", exportFilename(pattern, "IMG_1234.DNG", "jpg"))
+        assertEquals("夕陽.2.PNG", exportFilename(pattern, "folder.with.dots/夕陽.2.raw", "png"))
+        assertEquals("sample.tif", exportFilename("$(FILE.BASE_NAME).$(EXPORT.EXTENSION,,)", "sample", "TIF"))
+        assertEquals("edited.jpg", exportFilename("edited", null, "jpg"))
+        assertEquals("photo.JPG", exportFilename("photo.JPG", null, "jpg"))
+        assertEquals("myjpg.jpg", exportFilename("myjpg", null, "jpg"))
+        assertEquals("$(EXPORT.EXTENSION).JPG", exportFilename(pattern, "$(EXPORT.EXTENSION).raw", "jpg"))
+    }
+
+    @Test fun exportNamesCannotSelectFoldersOrUseUnknownVariables() {
+        for(pattern in listOf("", "  ", "..", "../photo", "a\\photo", "$(UNKNOWN)", "$(FILE.BASE_NAME")) {
+            assertNull(exportFilename(pattern, "photo.raw", "jpg"))
+        }
+        assertNull(exportFilename("edited", null, "../jpg"))
+    }
+
     private fun options(
         pixels: List<Int> = listOf(0, 2),
         profiles: List<Int> = listOf(0, 1),

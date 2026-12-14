@@ -8,7 +8,7 @@
  #include "control/conf.h"
  #include "control/control.h"
  #include "control/signal.h"
-@@ -134,28 +135,25 @@
+@@ -142,28 +143,25 @@
    iio->plugins_format = NULL;
    GList *res = NULL;
  
@@ -46,7 +46,7 @@
      {
        g_free(libname);
        free(module);
-@@ -254,23 +252,21 @@
+@@ -262,23 +260,21 @@
  {
    iio->plugins_storage = NULL;
    dt_imageio_module_storage_t *module;

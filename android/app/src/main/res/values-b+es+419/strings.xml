@@ -44,6 +44,9 @@
   <string name="full_resolution_export">La exportación usa la imagen original.</string>
   <string name="export_bit_depth">Profundidad de bits: %1$d</string>
   <string name="export_quality">Calidad: %1$d</string>
+  <string name="export_filename_pattern">Patrón de nombre de archivo</string>
+  <string name="export_filename_original">Usar el nombre original</string>
+  <string name="export_filename_invalid">Ingresa un nombre de archivo o un patrón válido sin carpetas.</string>
   <string name="export_format">Formato de archivo</string>
   <string name="export_size_title">Tamaño de imagen</string>
   <string name="export_size_hint">Usa 0 para no limitar esa dimensión. Se conserva la proporción; las imágenes nunca se amplían.</string>

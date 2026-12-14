@@ -58,6 +58,15 @@ static dt_mobile_status mobile_mask_photo_geometry_init(dt_mobile_engine *engine
   if(!isfinite(geometry->scale) || geometry->scale <= 0 || geometry->width < 1 || geometry->height < 1)
     return engine_fail(error, error_size, DT_MOBILE_ERROR_PROCESSING,
                        "mask photo geometry has no usable preview dimensions");
+  /* Flip mirrors points around a whole pixel in its processed output ROI.
+   * This geometry-only pipe never processes pixels. Supply the scale used
+   * by the mobile preview, which disables the finalscale module. */
+  for(GList *node = geometry->pipe.nodes; node; node = node->next)
+  {
+    dt_dev_pixelpipe_iop_t *piece = node->data;
+    if(!strcmp(piece->module->op, "flip"))
+      piece->processed_roi_out.scale = (float)geometry->scale;
+  }
   return DT_MOBILE_OK;
 }
 

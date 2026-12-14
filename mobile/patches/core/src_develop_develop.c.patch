@@ -1,6 +1,6 @@
 --- a/src/develop/develop.c
 +++ b/src/develop/develop.c
-@@ -3944,19 +3944,11 @@
+@@ -4036,19 +4036,11 @@
  }
  
  /** duplicate a existent module */
@@ -25,7 +25,7 @@
    // we set the multi-instance priority and the iop order
    int pmax = 0;
    for(GList *modules = base->dev->iop; modules; modules = g_list_next(modules))
-@@ -3968,7 +3960,18 @@
+@@ -4060,7 +4052,18 @@
      }
    }
    // create a unique multi-priority
@@ -45,7 +45,7 @@
    dt_iop_update_multi_priority(module, pmax);
  
    // add this new module position into the iop-order-list
-@@ -3978,12 +3981,12 @@
+@@ -4070,12 +4073,12 @@
    // module does not have the same name. Indeed the multi_priority are
    // always rebased to start from 0, to it may be the case that the
    // same multi_name be generated when duplicating a module.
@@ -60,7 +60,7 @@
      gboolean dup = FALSE;
  
      for(GList *modules = base->dev->iop; modules; modules = g_list_next(modules))
-@@ -4023,6 +4026,8 @@
+@@ -4115,6 +4118,8 @@
    // that's all. rest of insertion is gui work !
    return module;
  }

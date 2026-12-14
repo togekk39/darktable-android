@@ -1,6 +1,6 @@
 --- a/src/develop/masks/masks.c
 +++ b/src/develop/masks/masks.c
-@@ -2290,8 +2290,7 @@
+@@ -2301,8 +2301,7 @@
  
    while(dev->forms)
    {

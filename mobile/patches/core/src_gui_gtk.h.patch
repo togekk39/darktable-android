@@ -1,6 +1,6 @@
 --- a/src/gui/gtk.h
 +++ b/src/gui/gtk.h
-@@ -1046,11 +1046,11 @@
+@@ -1058,11 +1058,11 @@
  #undef G_CALLBACK
  static inline GCallback G_CALLBACK(void *f) { return (GCallback)f; } // as a macro it gets expanded before reaching here
  #define DISABLINGPREFIXG_CALLBACK

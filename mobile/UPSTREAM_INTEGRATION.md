@@ -1,10 +1,11 @@
 # Upstream integration
 
 The branch is based on official darktable master
-`1c4eaea9df6dbe8336449ca297acbb0120d8e968` (November 17, 2026). The root
+`932be3daa01f0d1bb765bcf2bb868acfcb995fb7` (December 13, 2026). The root
 build and every tracked upstream file remain official upstream content.
-`work` retains the previous Android port history. No merge into master is
-needed to build or review this branch.
+This update includes RawSpeed `0247e2382c`. The Android CPU build uses the
+upstream detail mask translation unit, module precision settings and decoder
+updates. The tone equalizer hook samples the current luminance buffer directly.
 
 The Android engine configuration lives in `mobile/cmake/EngineBuild.cmake`,
 `EngineSources.cmake` and `EngineTargets.cmake`. Configure it with:
@@ -53,9 +54,15 @@ editor rather than treating upstream's unavailable-value sentinel as a real
 zero-EV correction. Deflicker processing itself keeps the upstream implementation.
 
 Legacy mask editing is scoped to the editor's initial history load. Preview
-and export develops keep upstream's mask migration and rendering. Existing
-native flexi trees retain their processing; legacy flat-mask controls are
-unavailable when they cannot represent those trees.
+and export develops keep upstream's mask migration and rendering. The editor
+can set drawn group inversion before adding a shape. Imported flexi trees
+retain their own structure and rendering. The geometry-only pipe supplies
+the preview scale to flip so that touch handles follow the same integer
+mirror axis as the displayed image, including after a resize.
+
+The editor closes the last session when switching documents. The mobile
+signal hook registers the GObject type and its signals once per process,
+then creates a new sink with its handlers on each runtime initialization.
 
 Android plugin names and runtime manifests are derived from the configured
 upstream targets, including new modules. Android-specific source selection
@@ -90,7 +97,35 @@ There is no build option that disables compatibility checking.
 
 ## Validation
 
-The local integration was verified against the upstream revision above:
+### December 13, 2026 upstream revision
+
+- Source verification matched the official tree and the pinned submodules.
+  All 14 assembly and 39 runtime staging tests passed, along with nine host
+  checks for sidecars, module layout, introspection and the mobile API.
+- The desktop Release build passed 52 tests with the Spektrafilm 0.3.3
+  data pack and a GTK Broadway display. The local cmocka 1.1.7 test setup
+  included `setjmp.h` before `cmocka.h`. All six CPU pixel regressions passed
+  (exposure, horizontal flip, both tone equalizer filters, AgX and color
+  harmonizer).
+- The Release host build used the separate official checkout with OpenCL
+  disabled. All 27 engine tests passed, including the six GPR edit and export
+  cases. The control test exercised 1,280 advertised parameters, signal
+  registration after reopening, group inversion and flipped mask placement
+  at two preview sizes.
+- All 195 Android devRelease JVM tests passed, including the Robolectric
+  dialog and keyboard checks. The devDebug instrumentation sources compiled.
+  App lint reported 0 errors and 19 warnings.
+- NDK 27.2.12479018 built the ARM64/API 26 engine with OpenCL disabled.
+  The OpenCL tiling helper uses the same build guard as its callers. Both
+  devDebug APKs passed signature and ZIP alignment verification. The app APK
+  retained all 115 staged libraries and 830 assets byte for byte. All 116
+  packaged native libraries passed 16 KiB ELF load alignment checks.
+  Android device execution remains unverified.
+
+### Previous baseline
+
+The results below apply to `1c4eaea9df6dbe8336449ca297acbb0120d8e968`
+(November 17, 2026).
 
 | Configuration | Result |
 | --- | --- |

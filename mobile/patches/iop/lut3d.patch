@@ -1,6 +1,6 @@
 --- a/src/iop/lut3d.c
 +++ b/src/iop/lut3d.c
-@@ -1259,18 +1259,22 @@
+@@ -1256,18 +1256,22 @@
    { // read the file
  #endif  // HAVE_GMIC
      gchar *lutfolder = dt_conf_get_string("plugins/darkroom/lut3d/def_path");

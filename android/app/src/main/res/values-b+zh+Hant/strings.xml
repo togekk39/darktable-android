@@ -44,6 +44,9 @@
   <string name="full_resolution_export">匯出時使用原始影像。</string>
   <string name="export_bit_depth">位元深度：%1$d</string>
   <string name="export_quality">品質：%1$d</string>
+  <string name="export_filename_pattern">檔名範本</string>
+  <string name="export_filename_original">使用原始檔名</string>
+  <string name="export_filename_invalid">請輸入檔名或支援的範本，勿包含資料夾。</string>
   <string name="export_format">檔案格式</string>
   <string name="export_size_title">影像尺寸</string>
   <string name="export_size_hint">輸入 0 表示不限制該邊尺寸。影像會維持長寬比，且不會放大。</string>

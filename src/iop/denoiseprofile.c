@@ -21,6 +21,7 @@
 #include "common/eaw.h"
 #include "common/exif.h"
 #include "common/imagebuf.h"
+#include "common/math.h"
 #include "common/nlmeans_core.h"
 #include "common/noiseprofiles.h"
 #include "common/opencl.h"
@@ -1216,10 +1217,7 @@ static void compute_wb_factors(dt_aligned_pixel_t wb,
                                const dt_dev_pixelpipe_iop_t *const piece,
                                const dt_aligned_pixel_t weights)
 {
-  const float wb_mean =
-    (piece->pipe->dsc.temperature.coeffs[0] + piece->pipe->dsc.temperature.coeffs[1]
-     + piece->pipe->dsc.temperature.coeffs[2])
-    / 3.0f;
+  const float wb_mean = mean3f(piece->pipe->dsc.temperature.coeffs);
   // we init wb by the mean of the coeffs, which corresponds to the mean
   // amplification that is done in addition to the "ISO" related amplification
   wb[0] = wb[1] = wb[2] = wb[3] = wb_mean;
@@ -2156,7 +2154,7 @@ static int process_nlmeans_cl(dt_iop_module_t *self,
 
       err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_denoiseprofile_accu, width, height,
                           CLARG(dev_tmp), CLARG(dev_U2), CLARG(dev_U4_tt),
-                          CLARG(width), CLARG(height), CLARG(q), CLARG(border));
+                          CLARG(width), CLARG(height), CLARG(q), CLARG(border), CLARGINT(1));
       if(err != CL_SUCCESS) goto error;
       dt_opencl_finish_sync_pipe(devid, piece->pipe->type);
     }

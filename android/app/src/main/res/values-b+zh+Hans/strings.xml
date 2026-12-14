@@ -44,6 +44,9 @@
   <string name="full_resolution_export">导出使用原始图像。</string>
   <string name="export_bit_depth">位深：%1$d</string>
   <string name="export_quality">质量：%1$d</string>
+  <string name="export_filename_pattern">文件名模板</string>
+  <string name="export_filename_original">使用原始文件名</string>
+  <string name="export_filename_invalid">请输入文件名或支持的模板，不要包含文件夹。</string>
   <string name="export_format">文件格式</string>
   <string name="export_size_title">图像尺寸</string>
   <string name="export_size_hint">填入 0 表示不限制该方向的尺寸。保持原始宽高比，不放大图像。</string>

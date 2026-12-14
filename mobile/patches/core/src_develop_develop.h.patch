@@ -1,6 +1,6 @@
 --- a/src/develop/develop.h
 +++ b/src/develop/develop.h
-@@ -645,6 +645,8 @@
+@@ -634,6 +634,8 @@
  /*
   * multi instances
   */

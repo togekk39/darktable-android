@@ -1,6 +1,6 @@
 --- a/src/iop/filmicrgb.c
 +++ b/src/iop/filmicrgb.c
-@@ -2601,6 +2601,8 @@
+@@ -2600,6 +2600,8 @@
             min, max);
  }
  

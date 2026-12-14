@@ -3,4 +3,6 @@
   <string name="parameter_slider_description">%1$s 滑桿</string>
   <string name="parameter_reset">重設</string>
   <string name="parameter_reset_description">將 %1$s 重設為原始預設值</string>
+  <string name="temperature_decrease">降低色溫</string>
+  <string name="temperature_increase">提高色溫</string>
 </resources>
