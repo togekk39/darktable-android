@@ -50,7 +50,7 @@ class Elf:
     search_paths: dict[str, str]
 
 
-def read_elf(path: Path) -> Elf:
+def read_elf(path: Path, *, require_16k: bool = False) -> Elf:
     """Read ELF program/dynamic headers without requiring a host readelf binary."""
     try:
         data = path.read_bytes()
@@ -65,12 +65,16 @@ def read_elf(path: Path) -> Elf:
             raise StageError(f"invalid ELF program headers: {path}")
         loads, dynamic = [], None
         for index in range(phnum):
-            ptype, _, offset, address, _, file_size, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + index * phsize)
+            ptype, _, offset, address, _, file_size, _, alignment = struct.unpack_from("<IIQQQQQQ", data, phoff + index * phsize)
             if offset + file_size > len(data):
                 raise StageError(f"ELF segment extends beyond the file: {path}")
             if ptype == 3:  # PT_INTERP: a PIE executable is not a shared library.
                 raise StageError(f"executable interpreter is not allowed in a native library: {path}")
             if ptype == 1:
+                # NDK system stubs are link inputs only. Check the libraries that ship.
+                if require_16k and (alignment < 16384 or alignment & (alignment - 1)
+                                    or (address - offset) % alignment):
+                    raise StageError(f"ELF load segment is not 16 KiB compatible: {path}")
                 loads.append((address, offset, file_size))
             elif ptype == 2:
                 if dynamic is not None:

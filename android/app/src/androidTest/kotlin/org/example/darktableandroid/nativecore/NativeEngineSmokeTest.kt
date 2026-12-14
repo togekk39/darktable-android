@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package org.example.darktableandroid.nativecore
 
+import android.content.ContextWrapper
+import android.content.res.Resources
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.SystemClock
+import android.util.AtomicFile
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
@@ -12,6 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
+import org.example.darktableandroid.initializeEditorRuntime
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,13 +38,14 @@ class NativeEngineSmokeTest {
     private val report = JSONObject()
     private val phases = JSONArray()
     private val started = SystemClock.elapsedRealtime()
-    private lateinit var resultFile: File
+    private lateinit var resultFile: AtomicFile
 
     @Test
     fun rawEditUndoExportAndReopen() {
         val arguments = InstrumentationRegistry.getArguments()
         val directory = File(context.filesDir, "engine-smoke").apply { check(mkdirs() || isDirectory) }
-        resultFile = File(directory, "result.json")
+        resultFile = AtomicFile(File(directory, "result.json"))
+        report.put("runId", arguments.getString("runId"))
         report.put("status", "running").put("phases", phases)
             .put("phase", "validate-fixture-arguments")
             .put("packageName", context.packageName)
@@ -67,14 +72,31 @@ class NativeEngineSmokeTest {
                 .put("expectedWidth", expectedWidth).put("expectedHeight", expectedHeight)
             val sourceHash = phase("source-hash-before") { sha256(input) }
             report.put("sourceSha256Before", sourceHash)
+            arguments.getString("expectedSha256")?.let { assertEquals("Unexpected RAW fixture", it, sourceHash) }
             phase("load-native-capabilities") {
                 val capabilities = NativeCore.capabilities()
                 report.put("capabilities", capabilities)
                 assertEquals("The installed JNI library must contain the real engine and VC-5 decoder", 3, capabilities and 3)
             }
+            phase("reject-missing-runtime-data") {
+                // The framework's assets cannot contain the application's engine data.
+                val empty = object : ContextWrapper(context) {
+                    override fun getApplicationContext() = this
+                    override fun getAssets() = Resources.getSystem().assets
+                }
+                val unavailable = initializeEditorRuntime(empty)
+                assertFalse(unavailable.checking || unavailable.available)
+                assertTrue(unavailable.message.orEmpty().contains("darktablerc"))
+            }
             phase("extract-and-configure-runtime") {
                 RuntimeAssets.initializeNative(context)
                 report.put("nativeLibraryDir", context.applicationInfo.nativeLibraryDir)
+            }
+            phase("reject-invalid-raw") {
+                val invalid = File(outputDirectory, "invalid.GPR").apply { writeBytes(ByteArray(256)) }
+                val before = sha256(invalid)
+                expectIoError("decode") { NativeCore.close(NativeCore.open(invalid.absolutePath)) }
+                assertEquals(before, sha256(invalid))
             }
             phase("open-original-raw") {
                 handle = NativeCore.open(input.absolutePath)
@@ -93,6 +115,7 @@ class NativeEngineSmokeTest {
             assertTrue(editedExposure >= exposureParameter.getDouble("min"))
             phase("apply-exposure") { NativeCore.setParameter(handle, "exposure", "exposure", editedExposure) }
             val exposed = phase("preview-exposure") { preview(handle) }
+            report.put("exposurePreview", exposed.json())
             assertDifferent("Exposure must change actual decoded RAW pixels", baseline, exposed)
             phase("undo-exposure") { NativeCore.undo(handle) }
             assertSame("Undo must restore the original pixels", baseline, phase("preview-exposure-undo") { preview(handle) })
@@ -119,38 +142,33 @@ class NativeEngineSmokeTest {
             phase("redo-kelvin-tint") { NativeCore.redo(handle) }
             assertSame("Kelvin/tint redo must restore edited pixels", balanced, phase("preview-kelvin-tint-redo") { preview(handle) })
 
+            phase("apply-exposure-for-export") {
+                NativeCore.setParameter(handle, "exposure", "exposure", editedExposure)
+            }
             val formats = JSONArray(phase("enumerate-native-export-formats") { NativeCore.listExportFormats(handle) })
-            assertTrue("The original PNG format module must be installed", (0 until formats.length()).any {
-                val item = formats.getJSONObject(it)
-                item.optString("id", item.optString("name")) == "png"
-            })
-            val output = File(outputDirectory, "edited-full-size.png")
-            phase("native-full-size-png-export") { NativeCore.exportImage(handle, output.absolutePath, "png", 95) }
-            assertTrue("The native encoder must produce a nonempty PNG", output.isFile && output.length() > 24)
-            phase("android-decode-full-size-png") {
-                val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(output.absolutePath, dimensions)
-                assertEquals("The native PNG module must produce PNG bytes", "image/png", dimensions.outMimeType)
-                assertEquals("Full-size PNG width", expectedWidth, dimensions.outWidth)
-                assertEquals("Full-size PNG height", expectedHeight, dimensions.outHeight)
-                val decoded = BitmapFactory.decodeFile(output.absolutePath)
-                assertNotNull("Android must decode the completed native PNG", decoded)
-                checkNotNull(decoded).let { bitmap ->
-                    try {
-                        assertEquals(expectedWidth, bitmap.width)
-                        assertEquals(expectedHeight, bitmap.height)
-                        report.put("export", JSONObject().put("path", output.absolutePath)
-                            .put("bytes", output.length()).put("width", bitmap.width).put("height", bitmap.height)
-                            .put("bitmapConfig", bitmap.config?.name).put("sha256", sha256(output)))
-                    } finally {
-                        bitmap.recycle()
-                    }
+            for(format in listOf("png", "jpeg")) {
+                assertTrue("The original $format format module must be installed", (0 until formats.length()).any {
+                    val item = formats.getJSONObject(it)
+                    item.optString("id", item.optString("name")) == format
+                })
+                val output = File(outputDirectory, "edited-full-size.$format")
+                phase("native-full-size-$format-export") { NativeCore.exportImage(handle, output.absolutePath, format, 95) }
+                phase("android-decode-full-size-$format") {
+                    val key = if(format == "png") "export" else "jpegExport"
+                    report.put(key, verifyExport(output, format, expectedWidth, expectedHeight))
                 }
             }
             phase("source-hash-after-export") {
                 val after = sha256(input)
                 report.put("sourceSha256After", after)
                 assertEquals("Editing/export must not change the original RAW/GPR", sourceHash, after)
+            }
+            phase("reject-cancelled-preview-and-export") {
+                NativeCore.cancel(handle)
+                val output = File(outputDirectory, "cancelled.png")
+                expectIoError("cancelled") { preview(handle) }
+                expectIoError("cancelled") { NativeCore.exportImage(handle, output.absolutePath, "png", 95) }
+                assertFalse("Cancellation must not publish an output", output.exists())
             }
             phase("close-first-session") {
                 NativeCore.close(handle)
@@ -161,7 +179,9 @@ class NativeEngineSmokeTest {
                 handle = NativeCore.open(input.absolutePath)
                 assertTrue(handle != 0L)
             }
-            assertSame("Reopen must start with the unchanged original image", baseline, phase("preview-reopened-raw") { preview(handle) })
+            val reopened = phase("preview-reopened-raw") { preview(handle) }
+            report.put("reopenedPreview", reopened.json())
+            assertSame("Reopen must start with the unchanged original image", baseline, reopened)
             phase("close-reopened-session") {
                 NativeCore.close(handle)
                 handle = 0L
@@ -173,7 +193,7 @@ class NativeEngineSmokeTest {
             }
             report.put("status", "passed").put("phase", "complete")
             save()
-            Log.i(TAG, "passed report=${resultFile.absolutePath}")
+            Log.i(TAG, "passed report=${resultFile.baseFile.absolutePath}")
         } catch(failure: Throwable) {
             report.put("status", "failed").put("failure", Log.getStackTraceString(failure))
             save()
@@ -187,6 +207,15 @@ class NativeEngineSmokeTest {
                     save()
                 }
             }
+        }
+    }
+
+    private fun expectIoError(message: String, action: () -> Unit) {
+        try {
+            action()
+            throw AssertionError("Expected an IO error containing '$message'")
+        } catch(failure: IOException) {
+            assertTrue(failure.toString(), failure.message.orEmpty().contains(message, ignoreCase = true))
         }
     }
 
@@ -296,11 +325,39 @@ class NativeEngineSmokeTest {
 
     private fun save() {
         report.put("elapsedMs", SystemClock.elapsedRealtime() - started)
-        resultFile.writeText(report.toString(2))
+        val output = resultFile.startWrite()
+        try {
+            output.write(report.toString(2).toByteArray(Charsets.UTF_8))
+            resultFile.finishWrite(output)
+        } catch(failure: Throwable) {
+            resultFile.failWrite(output)
+            throw failure
+        }
     }
 
     companion object {
         private const val TAG = "NativeEngineSmoke"
+
+        internal fun verifyExport(output: File, format: String, width: Int, height: Int): JSONObject {
+            assertTrue("Empty native export", output.isFile && output.length() > 24)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(output.absolutePath, bounds)
+            assertEquals("Native encoder MIME type", "image/$format", bounds.outMimeType)
+            assertEquals(width, bounds.outWidth)
+            assertEquals(height, bounds.outHeight)
+            val decoded = BitmapFactory.decodeFile(output.absolutePath)
+            assertNotNull("Android must decode the completed native $format", decoded)
+            val bitmap = checkNotNull(decoded)
+            try {
+                assertEquals(width, bitmap.width)
+                assertEquals(height, bitmap.height)
+                return JSONObject().put("path", output.absolutePath).put("bytes", output.length())
+                    .put("width", bitmap.width).put("height", bitmap.height).put("format", format)
+                    .put("bitmapConfig", bitmap.config?.name).put("sha256", sha256(output))
+            } finally {
+                bitmap.recycle()
+            }
+        }
 
         private fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")

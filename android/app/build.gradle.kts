@@ -15,6 +15,9 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.api.provider.Property
 import org.gradle.process.ExecOperations
 import java.io.File
+import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import javax.inject.Inject
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.BuiltArtifactsLoader
@@ -353,6 +356,14 @@ val robolectricSdk by configurations.creating {
 val prepareRobolectricSdk = tasks.register<Sync>("prepareRobolectricSdk") {
     from(robolectricSdk)
     into(layout.buildDirectory.dir("robolectric-sdk"))
+    doFirst {
+        val digest = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(source.singleFile.inputStream(), digest).use { it.transferTo(OutputStream.nullOutputStream()) }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        check(hash == "33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f") {
+            "Unexpected Robolectric SDK SHA-256: $hash"
+        }
+    }
 }
 tasks.withType<Test>().configureEach {
     dependsOn(prepareRobolectricSdk)

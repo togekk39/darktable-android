@@ -8,6 +8,11 @@ Its Android configuration assembles upstream sources in the build tree and
 keeps the official darktable checkout unchanged.
 See the [Android release notes](RELEASE_NOTES.md) for recent changes.
 
+For [roadmap A1](../docs/darktable-android-roadmap.md), follow the
+[engine APK build and ARM64 tests](NATIVE_ENGINE_TESTS.md#phase-a1).
+The default build only provides the dependency bridge. Pass a verified
+`darktableRuntimeStage` to package the photo processing engine.
+
 The Android UI opens one document directly into a fixed split editor: preview
 above, tool controls below, with four persistent bottom tabs and no app-title
 bar or dismissible tools sheet. The three editing tabs group light/color,

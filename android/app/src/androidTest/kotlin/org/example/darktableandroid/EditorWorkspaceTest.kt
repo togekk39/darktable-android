@@ -241,8 +241,11 @@ class EditorWorkspaceTest {
     }
 
     @Test fun licenseRemainsReachableWithoutAnImageOrProcessingEngine() {
-        compose.setContent { Fixture(EditorState.Empty,
-            RuntimeAvailability(checking = false, available = false, message = "Engine unavailable")) }
+        val runtime = initializeEditorRuntime(context) { 0 }
+        compose.setContent { Fixture(EditorState.Empty, runtime) }
+        compose.onNodeWithText(context.getString(R.string.engine_unavailable)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.preview_description)).assertDoesNotExist()
+        compose.onNodeWithTag("editor_open").assertIsNotEnabled()
         compose.onNodeWithText(context.getString(R.string.workspace_tab_settings)).performClick()
         compose.onNodeWithText(context.getString(R.string.workspace_license_title)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("GPL-3.0-or-later", substring = true).performScrollTo().assertIsDisplayed()

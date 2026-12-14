@@ -123,7 +123,7 @@ def verify(root: Path, modules_path: Path, assets_root: Path | None = None,
         path = native / name
         require(path.is_file() and not path.is_symlink() and isinstance(metadata, dict), f"native library is not a regular file: {name}")
         require(metadata.get("sha256") == stage.sha256(path), f"native library hash changed: {name}")
-        elf = stage.read_elf(path)
+        elf = stage.read_elf(path, require_16k=True)
         require(elf.soname is None or elf.soname == name, f"native SONAME does not match filename: {name}")
         require(metadata.get("soname") == elf.soname and metadata.get("needed") == list(elf.needed)
                 and metadata.get("searchPaths") == elf.search_paths, f"native ELF metadata changed: {name}")
@@ -254,7 +254,7 @@ def verify_apk(root: Path, modules: Path, apk: Path) -> dict:
                             f"application native library collides with the engine: {library}")
                     require(stage.sha256(destination) == APP_NATIVE_LIBRARIES[library],
                             f"application native library hash changed: {library}")
-                    elf = stage.read_elf(destination)
+                    elf = stage.read_elf(destination, require_16k=True)
                     require(elf.soname is None or elf.soname == library,
                             f"application native SONAME does not match filename: {library}")
                     for needed in elf.needed:

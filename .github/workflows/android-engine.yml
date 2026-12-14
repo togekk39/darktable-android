@@ -13,6 +13,7 @@ on:
       - mobile/jni/**
       - mobile/include/**
       - mobile/cmake/**
+      - mobile/tools/test-android-engine.py
       - mobile/dependencies/**
       - '!mobile/dependencies/**/*.md'
       - mobile/CMakeLists.txt
@@ -124,7 +125,7 @@ jobs:
           # includes verifyDevDebugPrebuiltRuntimeApk on the final signed APK.
           android/gradlew --no-daemon --console=plain --max-workers=2 \
             --project-cache-dir "$task_root/gradle-project-cache" -p android \
-            :app:testDevDebugUnitTest :app:assembleDevDebug :app:assembleDevDebugAndroidTest \
+            :app:lintDevDebug :app:testDevDebugUnitTest :app:assembleDevDebug :app:assembleDevDebugAndroidTest \
             -PdarktableRuntimeStage="$task_root/runtime-stage" \
             2>&1 | tee "$task_root/logs/gradle-build.log"
       - name: Collect audited APK, signature and matching runtime manifests
@@ -144,6 +145,9 @@ jobs:
             | tee "$task_root/artifacts/apk-signature.txt"
           apksigner verify --verbose --min-sdk-version 26 "$test_apk" \
             | tee "$task_root/artifacts/test-apk-signature.txt"
+          python3 mobile/tools/test-android-engine.py --stage "$task_root/runtime-stage" \
+            --native-build "$DT_MOBILE_ENGINE_BUILD" --apk "$apk" --test-apk "$test_apk" \
+            --report "$task_root/artifacts/engine-apks.json"
           cp "$apk" "$task_root/artifacts/"
           cp "$test_apk" "$task_root/artifacts/"
           cp android/NATIVE_ENGINE_TESTS.md "$task_root/artifacts/"
@@ -153,8 +157,8 @@ jobs:
           (cd "$task_root/artifacts" && sha256sum app-dev-debug.apk app-dev-debug-androidTest.apk > APK-SHA256SUMS)
           cat > "$task_root/artifacts/VALIDATION.txt" <<'TEXT'
           Experimental ARM64/API 26 engine APK, built from the recorded source commit.
-          Native build, staged dependency closure, 16 KiB ELF load alignment, final
-          APK runtime hashes and APK signature were checked. No Android device
+          Native build, staged dependency closure, 16 KiB ELF and ZIP alignment,
+          exported symbols, runtime hashes and matching APK signers were checked. No Android device
           installation, native loading, RAW/GPR editing or export was executed.
           The accompanying instrumentation APK can run the separate device test
           described in NATIVE_ENGINE_TESTS.md with an original RAW/GPR fixture.

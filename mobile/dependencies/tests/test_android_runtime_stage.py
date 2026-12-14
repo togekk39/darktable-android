@@ -40,7 +40,7 @@ def elf_bytes(soname: str, needed: tuple[str, ...] = (), search_path: str | None
     size = string_offset + len(strings)
     header = b"\x7fELF\x02\x01\x01" + bytes(9)
     header += struct.pack("<HHIQQQIHHHHHH", 3, 183, 1, 0, 64, 0, 0, 64, 56, 2, 0, 0, 0)
-    load = struct.pack("<IIQQQQQQ", 1, 4, 0, 0, 0, size, size, 4096)
+    load = struct.pack("<IIQQQQQQ", 1, 4, 0, 0, 0, size, size, 16384)
     dynamic = struct.pack("<IIQQQQQQ", 2, 4, dynamic_offset, dynamic_offset, 0,
                           len(entries) * 16, len(entries) * 16, 8)
     return header + load + dynamic + b"".join(struct.pack("<qQ", *entry) for entry in entries) + strings
@@ -115,6 +115,23 @@ class RuntimeStageTest(unittest.TestCase):
         apk = self.apk(transform=lambda name, data: data + b"stripped" if name.endswith("libdarktable.so") else data)
         with self.assertRaisesRegex(stage.StageError, "native library hash changed"):
             verifier.verify_apk(self.root, self.modules, apk)
+
+    def test_stage_rejects_4k_load_even_with_matching_hash(self):
+        name = "libdt_mobile.so"
+        path = self.native / name
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<Q", data, 64 + 48, 4096)
+        path.write_bytes(data)
+        self.manifest["libraries"][name]["sha256"] = stage.sha256(path)
+        self.write_manifest()
+        with self.assertRaisesRegex(stage.StageError, "16 KiB"):
+            verifier.verify(self.root, self.modules)
+
+    def test_apk_rejects_misaligned_application_load(self):
+        data = bytearray(elf_bytes("libandroidx.graphics.path.so"))
+        struct.pack_into("<Q", data, 64 + 16, 4096)
+        with self.assertRaisesRegex(stage.StageError, "16 KiB"):
+            verifier.verify_apk(self.root, self.modules, self.apk(extra=[self.app_native(bytes(data))]))
 
     def test_apk_missing_dynamic_plugin_fails(self):
         apk = self.apk(transform=lambda name, data: None if "libdt_iop_" in name else data)
