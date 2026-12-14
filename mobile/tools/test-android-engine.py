@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Audit a devDebug engine APK pair and optionally run the ARM64 smoke tests."""
+"""audit a devDebug engine APK pair and optionally run the ARM64 smoke tests"""
 from __future__ import annotations
 
 import argparse
@@ -76,7 +76,7 @@ def signer(apk, package):
 def audit(args):
     runtime = json.loads(command(sys.executable, ROOT / "mobile/dependencies/verify-android-runtime-stage.py",
                                  "--stage", args.stage, "--apk", args.apk))
-    # Keep the verifier's measurements. This report tracks execution separately.
+    # the verifier's status covers packaging only
     runtime.pop("status", None)
     digest = signer(args.apk, APP)
     require(digest == signer(args.test_apk, APP + ".test"), "Main and test APK signers differ")
@@ -141,7 +141,7 @@ def check_report(result, run_id, raw):
 
 
 def page_size(output):
-    # API 28 AOSP images can lack getconf. Read the shell process's own mapping.
+    # some API 28 images lack getconf but expose the page size in /proc/self/smaps
     if output.isdecimal() and int(output) > 0:
         return int(output)
     match = re.fullmatch(r"KernelPageSize:\s+(\d+) kB", output)
@@ -151,8 +151,7 @@ def page_size(output):
 
 def copy_fixture(adb, source, fixture):
     adb("shell", "run-as", APP, "mkdir", "-p", "files/engine-smoke")
-    # exec-in can return before adbd has written the entire input. A raw shell
-    # closes stdin, waits for cat and returns the remote exit status.
+    # exec-in can truncate the upload. A raw shell waits for cat to exit
     with source.open("rb") as stream:
         adb("shell", "-T", f"run-as {APP} sh -c 'cat > {fixture}'", stdin=stream)
     checksum = adb("shell", "run-as", APP, "sha256sum", fixture)
@@ -238,7 +237,7 @@ def run_device(args, report):
         try:
             instrument(NAMESPACE + ".nativecore." + name, 1, *extras)
         except (ValueError, subprocess.TimeoutExpired):
-            # Preserve the runner error even when a crash prevented a report.
+            # a missing report after a crash must not mask the runner error
             try:
                 failure = read_result()
                 if failure.get("runId") == run_id:

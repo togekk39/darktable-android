@@ -4,7 +4,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        // Maven Central rate-limits the large host SDK on shared CI runners.
+        // shared CI runners can hit Maven Central rate limits when downloading the host SDK
         maven("https://gcp.mirrors.maven.org/maven2") {
             content { includeVersion("org.robolectric", "android-all-instrumented", "15-robolectric-12650502-i7") }
             metadataSources { artifact() }

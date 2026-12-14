@@ -33,7 +33,7 @@ class NativeColorControlsTest {
     private val report = JSONObject()
     private val phases = JSONArray()
     private val edits = JSONArray()
-    // Both modules expose the common blend and mask controls on this fresh PNG.
+    // both modules expose blend and mask controls alongside their own parameters
     private val sharedFields = setOf("blend.enabled", "blend.opacity", "blend.reverse", "blend.drawn_invert",
         "blend.mode", "blend.parametric.enabled", "mask.add.circle", "mask.add.ellipse", "mask.add.path",
         "mask.add.gradient", "mask.add.brush")

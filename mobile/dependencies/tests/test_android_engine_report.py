@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Parser checks only. These fixtures provide no Android execution evidence."""
+"""test report parsing with synthetic fixtures without running Android"""
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace

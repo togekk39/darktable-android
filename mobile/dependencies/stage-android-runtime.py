@@ -71,7 +71,7 @@ def read_elf(path: Path, *, require_16k: bool = False) -> Elf:
             if ptype == 3:  # PT_INTERP: a PIE executable is not a shared library.
                 raise StageError(f"executable interpreter is not allowed in a native library: {path}")
             if ptype == 1:
-                # NDK system stubs are link inputs only. Check the libraries that ship.
+                # the NDK's link-only system stubs never ship in the APK
                 if require_16k and (alignment < 16384 or alignment & (alignment - 1)
                                     or (address - offset) % alignment):
                     raise StageError(f"ELF load segment is not 16 KiB compatible: {path}")

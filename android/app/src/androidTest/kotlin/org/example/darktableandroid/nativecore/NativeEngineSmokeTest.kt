@@ -79,7 +79,7 @@ class NativeEngineSmokeTest {
                 assertEquals("The installed JNI library must contain the real engine and VC-5 decoder", 3, capabilities and 3)
             }
             phase("reject-missing-runtime-data") {
-                // The framework's assets cannot contain the application's engine data.
+                // framework assets exclude the engine data bundled with the app
                 val empty = object : ContextWrapper(context) {
                     override fun getApplicationContext() = this
                     override fun getAssets() = Resources.getSystem().assets
