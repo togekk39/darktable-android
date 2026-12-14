@@ -1,0 +1,21 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Android release notes
+
+## Unreleased
+
+- The editor now uses darktable `932be3daa0` and its updated RawSpeed decoder.
+  This includes fixes for flipped masks, rotated overlays and color mapping
+  in black pixels, plus noise profiles for the OM-5 Mark II and Lumix DC-L10.
+- White balance and color calibration have + and − temperature buttons.
+  Each step is one mired, so a step at 10000 K has a similar visual effect
+  to a step at 2000 K. Arrow keys and mouse wheels use the same steps.
+- **Invert mask** works before you add the first drawn shape and after you
+  finish a group. Touch handles on flipped images follow the preview pixels
+  when you resize the editor.
+- Opening another document after closing the last one keeps the engine's
+  signal handlers working.
+- Export can suggest a name based on the original document and selected
+  format. For example, `$(FILE.BASE_NAME).$(EXPORT.EXTENSION^^)` gives
+  `IMG_1234.JPG` for `IMG_1234.dng` with JPEG selected.
+- The sidecar reader finds numbered XMP files for extensionless images,
+  including files inside folders with dots in their names.
