@@ -1,8 +1,11 @@
 # Upstream integration
 
 The branch is based on official darktable master
-`932be3daa01f0d1bb765bcf2bb868acfcb995fb7` (December 13, 2026). The root
-build and every tracked upstream file remain official upstream content.
+`932be3daa01f0d1bb765bcf2bb868acfcb995fb7` (December 13, 2026). The fork
+includes two allocation fixes shared by the desktop and mobile builds.
+Resampling uses the sequential sum if the reduction buffer is unavailable.
+X-Trans demosaicing reports an allocation failure on any OpenCL band so
+the pixelpipe can fall back to the CPU.
 This update includes RawSpeed `0247e2382c`. The Android CPU build uses the
 upstream detail mask translation unit, module precision settings and decoder
 updates. The tone equalizer hook samples the current luminance buffer directly.
@@ -37,6 +40,13 @@ It rejects changed internal sources, headers, module metadata, submodule
 revisions or tracked submodule contents. Unreviewed upstream source additions
 also fail. Configuration regeneration repeats assembly before compiling.
 No complete patched upstream source file is tracked in the integration layer.
+
+The lock records the official files. For an independent upstream checkout,
+assembly applies `mobile/patches/backports/` before the mobile hooks. For
+the fork, it verifies each already-applied fix by reversing it in memory
+and comparing the complete file with the locked SHA-256. Keep one backport
+section per file and remove it when updating to an upstream revision that
+includes the fix. Ordinary mobile hooks must never be pre-applied.
 
 Independent adapters provide Android signal handling, sidecar discovery and
 module classification. Small include fragments access private module types and
@@ -99,14 +109,18 @@ There is no build option that disables compatibility checking.
 
 ### December 13, 2026 upstream revision
 
-- Source verification matched the official tree and the pinned submodules.
-  All 14 assembly and 39 runtime staging tests passed, along with nine host
-  checks for sidecars, module layout, introspection and the mobile API.
+- The fork and a separate official checkout produced identical contents
+  for all 2,302 files in the assembled inventory. The seven submodule
+  revisions match the lock. All 17 assembly and 39 runtime staging tests
+  passed, along with nine host checks for sidecars, module layout,
+  introspection and the mobile API.
 - The desktop Release build passed 52 tests with the Spektrafilm 0.3.3
   data pack and a GTK Broadway display. The local cmocka 1.1.7 test setup
-  included `setjmp.h` before `cmocka.h`. All six CPU pixel regressions passed
-  (exposure, horizontal flip, both tone equalizer filters, AgX and color
-  harmonizer).
+  included `setjmp.h` before `cmocka.h`. After the allocation fixes, the
+  six CPU image comparisons for exposure, horizontal flip, Markesteijn
+  one and three pass, Markesteijn with VNG, and low-resolution retouch
+  passed. The OpenCL demosaicing module compiled. Allocation failures were
+  exercised with mock device calls, without running kernels on a GPU.
 - The Release host build used the separate official checkout with OpenCL
   disabled. All 27 engine tests passed, including the six GPR edit and export
   cases. The control test exercised 1,280 advertised parameters, signal

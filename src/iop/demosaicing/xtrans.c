@@ -1726,6 +1726,7 @@ static cl_int process_markesteijn_cl(const dt_iop_module_t *self,
     for(int yoff = 0; yoff + pad_tile < frame_height - pad_tile; yoff += band_rows - 2 * pad_tile)
     {
       const int height = MIN(band_rows, frame_height - yoff);
+      err = CL_MEM_OBJECT_ALLOCATION_FAILURE;
       for(int n = 0; n < ndir; n++)
       {
         dev_rgbv[n] = dt_opencl_alloc_device_buffer(devid, sizeof(float) * 4 * width * height);

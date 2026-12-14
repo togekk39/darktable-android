@@ -1136,20 +1136,22 @@ static void _resample(const dt_interpolation_t *itor,
         // Reset horizontal resampling context
         hkidx -= hl;
       }
-      // Use the same power-of-two reduction tree as interpolation_resample.
-      for(uint32_t iy = vl; iy < vtaps; iy++)
-        for_each_channel(c)
-          buffer[iy][c] = 0.0f;
-
-      for(uint32_t offset = vtaps / 2; offset > 0; offset >>= 1)
-        for(uint32_t iy = 0; iy < offset; iy++)
+      if(buffer)
+      {
+        // Use the same power-of-two reduction tree as interpolation_resample.
+        for(uint32_t iy = vl; iy < vtaps; iy++)
           for_each_channel(c)
-            buffer[iy][c] += buffer[iy + offset][c];
+            buffer[iy][c] = 0.0f;
 
+        for(uint32_t offset = vtaps / 2; offset > 0; offset >>= 1)
+          for(uint32_t iy = 0; iy < offset; iy++)
+            for_each_channel(c)
+              buffer[iy][c] += buffer[iy + offset][c];
+      }
 
       // Output pixel is ready
       const size_t baseidx = (size_t)oy * out_stride_floats + (size_t)ox * 4;
-      copy_pixel_nontemporal(out + baseidx, buffer[0]);
+      copy_pixel_nontemporal(out + baseidx, buffer ? buffer[0] : vs);
       // Reset vertical resampling context
       viidx -= vl;
       vkidx -= vl;

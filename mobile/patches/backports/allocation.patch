@@ -1,0 +1,44 @@
+--- a/src/common/interpolation.c
++++ b/src/common/interpolation.c
+@@ -1136,20 +1136,22 @@
+         // Reset horizontal resampling context
+         hkidx -= hl;
+       }
+-      // Use the same power-of-two reduction tree as interpolation_resample.
+-      for(uint32_t iy = vl; iy < vtaps; iy++)
+-        for_each_channel(c)
+-          buffer[iy][c] = 0.0f;
+-
+-      for(uint32_t offset = vtaps / 2; offset > 0; offset >>= 1)
+-        for(uint32_t iy = 0; iy < offset; iy++)
++      if(buffer)
++      {
++        // Use the same power-of-two reduction tree as interpolation_resample.
++        for(uint32_t iy = vl; iy < vtaps; iy++)
+           for_each_channel(c)
+-            buffer[iy][c] += buffer[iy + offset][c];
++            buffer[iy][c] = 0.0f;
+ 
++        for(uint32_t offset = vtaps / 2; offset > 0; offset >>= 1)
++          for(uint32_t iy = 0; iy < offset; iy++)
++            for_each_channel(c)
++              buffer[iy][c] += buffer[iy + offset][c];
++      }
+ 
+       // Output pixel is ready
+       const size_t baseidx = (size_t)oy * out_stride_floats + (size_t)ox * 4;
+-      copy_pixel_nontemporal(out + baseidx, buffer[0]);
++      copy_pixel_nontemporal(out + baseidx, buffer ? buffer[0] : vs);
+       // Reset vertical resampling context
+       viidx -= vl;
+       vkidx -= vl;
+--- a/src/iop/demosaicing/xtrans.c
++++ b/src/iop/demosaicing/xtrans.c
+@@ -1726,6 +1726,7 @@
+     for(int yoff = 0; yoff + pad_tile < frame_height - pad_tile; yoff += band_rows - 2 * pad_tile)
+     {
+       const int height = MIN(band_rows, frame_height - yoff);
++      err = CL_MEM_OBJECT_ALLOCATION_FAILURE;
+       for(int n = 0; n < ndir; n++)
+       {
+         dev_rgbv[n] = dt_opencl_alloc_device_buffer(devid, sizeof(float) * 4 * width * height);
