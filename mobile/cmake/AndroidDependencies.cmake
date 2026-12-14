@@ -91,6 +91,15 @@ function(_dt_mobile_add_rawspeed)
   set(BINARY_PACKAGE_BUILD ON)
 
   add_subdirectory("${RAWSPEED_PATH}" "${CMAKE_CURRENT_BINARY_DIR}/rawspeed" EXCLUDE_FROM_ALL)
+
+  # RawSpeed checks a uint64_t tile length against zlib's uLongf limit.
+  # On Android LP64 they have the same range. Keep the portable overflow
+  # check and its diagnostic, without failing this translation unit on it.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set_property(SOURCE "${RAWSPEED_PATH}/src/librawspeed/decompressors/DeflateDecompressor.cpp"
+      TARGET_DIRECTORY rawspeed_decompressors APPEND PROPERTY COMPILE_OPTIONS
+      -Wno-error=tautological-type-limit-compare)
+  endif()
 endfunction()
 _dt_mobile_add_rawspeed()
 
