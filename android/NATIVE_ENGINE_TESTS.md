@@ -290,9 +290,11 @@ Omit `--stage` only when relying on that job's runtime verification. The
 report then marks local stage verification as unperformed. A moving
 `dev-latest` tag alone cannot identify the tested build.
 
-Use a fresh report path each time. The runner checks the installed APK,
-device and fixture, then creates a unique folder in Downloads. Follow the
-terminal prompts on the phone and answer `pass`, `fail` or `blocked`.
+Use a fresh report path each time. A failed stage check records `FAIL` and
+stops before device access. The runner checks the installed APK, device and
+fixture, then creates a unique folder in Downloads. Follow the terminal
+prompts on the phone and answer `pass`, `fail` or `blocked`. Interrupting
+an incomplete run preserves any failure already recorded.
 
 1. Open the GPR in the Android picker. Save all three PNGs in the indicated
    folder with both maximum dimensions at zero and identical encoder settings.
@@ -361,7 +363,7 @@ Each variant passed 205 JVM tests with zero skips, 0 lint errors and 19
 warnings. Seven SDK 35 Robolectric cases use a test encoder and document
 streams to exercise cancellation, replacement, cleanup and write errors.
 Before the fix, canceling during encoding discarded the session and returned
-the editor to `Empty`. Runtime tooling passed 53 tests, source assembly passed
+the editor to `Empty`. Runtime tooling passed 56 tests, source assembly passed
 17 and the standalone host suites passed 9 CTest cases. The Android
 instrumentation APK was built. Execution on hardware remains pending.
 

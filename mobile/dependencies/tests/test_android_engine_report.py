@@ -99,6 +99,22 @@ class PhysicalUiReportTest(unittest.TestCase):
             smoke.audit_release(path, "a" * 40, "0" * 64)
         command.assert_not_called()
 
+    def test_failed_stage_verification_stops_before_device_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "result.json"
+            argv = ["runner", "--ui-release", "b" * 40, "a" * 64, "--apk", "release.apk", "--stage", "stage",
+                    "--gpr", "fixture.GPR", "--report", str(report)]
+            with patch("sys.argv", argv), patch.object(smoke, "audit_release", return_value={}), \
+                    patch.object(smoke, "verify_runtime", side_effect=ValueError("verifier failed: private")), \
+                    patch.object(smoke, "run_physical_ui") as run_ui, patch("builtins.print"):
+                self.assertEqual(smoke.main(), 1)
+            run_ui.assert_not_called()
+            saved = json.loads(report.read_text())
+            self.assertEqual(saved["package"], "FAIL")
+            self.assertEqual(saved["stageVerification"], "FAIL")
+            self.assertEqual(saved["androidExecution"], "NOT RUN")
+            self.assertNotIn("private", report.read_text())
+
     def test_wrong_device_or_apk_stops_before_writing_files(self):
         args = SimpleNamespace(gpr=None, serial="private")
         for properties, error in (
@@ -162,6 +178,8 @@ class PhysicalUiReportTest(unittest.TestCase):
         def observe(report, step, instruction):
             report["phase"] = step
             answer = (answers or {}).get(step, "PASS")
+            if isinstance(answer, BaseException):
+                raise answer
             report["observations"][step] = answer
             return answer
 
@@ -189,6 +207,24 @@ class PhysicalUiReportTest(unittest.TestCase):
         self.assertEqual(report["eventCounts"], {"am_crash": 0, "am_anr": 0})
         self.assertEqual(set(report["exports"]), {"baseline", "edited", "cropped"})
         self.assertEqual(report["sourceSha256After"], smoke.GPR)
+
+    def test_only_the_event_tag_and_process_field_determine_counts(self):
+        unrelated = f"I/am_anr  : [0,11,other.app,0,{smoke.APP},private]"
+        self.assertEqual(self.run_ui(events=unrelated)["androidExecution"], "PASS")
+        crash = f"I/am_crash: [0,12,{smoke.APP}:worker,0,am_anr,private]"
+        report = self.run_ui(events=unrelated + "\n" + crash)
+        self.assertEqual(report["eventCounts"], {"am_crash": 1, "am_anr": 0})
+        self.assertEqual(report["androidExecution"], "FAIL")
+
+    def test_interruption_preserves_an_earlier_failed_observation(self):
+        for error in (EOFError(), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                incomplete = self.run_ui(answers={"close": error})
+                self.assertIn("BLOCKED", incomplete["androidExecution"])
+                failed = self.run_ui(answers={"cancel": "FAIL", "close": error})
+                self.assertEqual(failed["androidExecution"], "FAIL")
+                self.assertEqual(failed["observations"]["cancel"], "FAIL")
+                self.assertEqual(failed["sourceSha256After"], smoke.GPR)
 
     def test_missing_phone_checks_remain_blocked_and_never_hide_failures(self):
         for step in ("picker", "lowStorage"):

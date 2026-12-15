@@ -384,11 +384,14 @@ def exercise_ui(adb, folder, report):
 def finish_ui(adb, folder, start, report):
     report["sourceSha256After"] = device_hash(adb, folder + "/GPBK7066.GPR")
     report["extensionlessSha256After"] = device_hash(adb, folder + "/Fusion")
-    events = adb("shell", "logcat", "-d", "-b", "events", "-v", "epoch", "-T", f"{start}.000",
+    events = adb("shell", "logcat", "-d", "-b", "events", "-v", "tag", "-T", f"{start}.000",
                  "-s", "am_crash:I", "am_anr:I")
-    # never include raw event contents or other packages in the report
-    relevant = [line for line in events.splitlines() if re.search(rf",\s*{re.escape(APP)}(?=:|,|\])", line)]
-    report["eventCounts"] = {tag: sum(tag in line for line in relevant) for tag in ("am_crash", "am_anr")}
+    # both event types start with user, pid and process. Later fields can mention other apps or tags
+    counts = report["eventCounts"] = {"am_crash": 0, "am_anr": 0}
+    for line in events.splitlines():
+        event = re.search(r"\b(am_crash|am_anr)\s*:\s*\[\s*-?\d+,\s*\d+,\s*([^,\]]+)", line)
+        if event and event[2].strip().partition(":")[0] == APP:
+            counts[event[1]] += 1
     require(report["sourceSha256After"] == report["extensionlessSha256After"] == GPR, "Source changed")
     for name, item in report["exports"].items():
         item["finalSha256"] = device_hash(adb, f"{folder}/{name}.png")
@@ -471,11 +474,13 @@ def main():
     try:
         if args.ui_release:
             report.update(audit_release(args.apk, *args.ui_release))
-            report["stageVerification"] = "NOT RUN locally - check the matching development release job"
             if args.stage:
+                report["stageVerification"] = "FAIL"
                 report["runtime"] = verify_runtime(args)
                 require(report["runtime"]["apkSha256"] == report["apkSha256"], "Release changed during verification")
                 report["stageVerification"] = "PASS"
+            else:
+                report["stageVerification"] = "NOT RUN locally - check the matching development release job"
         else:
             report.update(audit(args))
         report["package"] = "PASS"
@@ -489,7 +494,10 @@ def main():
         return 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired, zipfile.BadZipFile,
             EOFError, KeyboardInterrupt) as error:
-        if report["phase"] in ("boot", "device") or isinstance(error, (Blocked, EOFError, KeyboardInterrupt)):
+        interrupted = isinstance(error, (EOFError, KeyboardInterrupt))
+        if interrupted and "FAIL" in report.get("observations", {}).values():
+            report["androidExecution"] = "FAIL"
+        elif report["phase"] in ("boot", "device") or isinstance(error, Blocked) or interrupted:
             report["androidExecution"] = "BLOCKED — Android execution"
         elif report["phase"] != "package":
             report["androidExecution"] = "FAIL"
