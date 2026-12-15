@@ -2,6 +2,7 @@
 package org.example.darktableandroid
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -67,6 +68,15 @@ sealed interface EditorState {
 
 data class RuntimeAvailability(val checking: Boolean = true, val available: Boolean = false, val message: String? = null)
 
+internal fun initializeEditorRuntime(context: Context, capabilities: () -> Int = { NativeCore.capabilities() }): RuntimeAvailability {
+    val initialization = runCatching {
+        check(capabilities() and 1 != 0) { context.getString(R.string.engine_unavailable) }
+        RuntimeAssets.initializeNative(context)
+    }
+    return RuntimeAvailability(checking = false, available = initialization.isSuccess,
+        message = initialization.exceptionOrNull()?.let { it.message ?: context.getString(R.string.operation_failed) })
+}
+
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val mutableState = MutableStateFlow<EditorState>(EditorState.Empty)
     val state: StateFlow<EditorState> = mutableState.asStateFlow()
@@ -85,21 +95,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         engineScope.launch {
-            val initialization = withContext(nativeDispatcher) {
-                runCatching {
-                    check(NativeCore.capabilities() and 1 != 0) {
-                        getApplication<Application>().getString(R.string.engine_unavailable)
-                    }
-                    RuntimeAssets.initializeNative(getApplication())
-                }
-            }
-            val available = initialization.isSuccess
-            mutableRuntime.value = RuntimeAvailability(
-                checking = false,
-                available = available,
-                message = initialization.exceptionOrNull()?.let(::errorMessage),
-            )
-            pendingSource?.let { pendingSource = null; if(available) open(it) }
+            val runtime = withContext(nativeDispatcher) { initializeEditorRuntime(getApplication()) }
+            mutableRuntime.value = runtime
+            pendingSource?.let { pendingSource = null; if(runtime.available) open(it) }
         }
     }
 

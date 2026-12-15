@@ -1,7 +1,261 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Android native engine execution test
 
-## Expanded editor controls: current source validation
+## Phase A1
+
+Run these Bash commands from the repository root on Linux with JDK 17,
+Gradle 8.14.4, Android SDK 35, build tools 35.0.0, platform tools, NDK
+27.2.12479018 and the [bootstrap prerequisites](../mobile/dependencies/ENGINE_BOOTSTRAP.md).
+The [CI staging action](../.github/actions/stage-android-engine/action.yml)
+lists the host packages. Set `ANDROID_SDK_ROOT` first. Use an isolated test
+directory and debug signing. Keep it private and reuse it for subsequent
+installs with the same debug certificate. No release signing inputs are needed.
+
+### Build and verify both APKs
+
+```bash
+set -euo pipefail
+unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+git rev-parse HEAD
+git submodule update --init --recursive -- src/external/{LibRaw,OpenCL,libxcf,lua-scripts,rawspeed,whereami}
+work=$(mktemp -d)
+echo "$work"
+python3 -B mobile/tools/assemble-source.py --source . --output "$work/review-a1-upstream" \
+  --manifest mobile/upstream-lock.json --verify-only
+export ANDROID_USER_HOME="$work/android-user" GRADLE_USER_HOME="$work/gradle-user"
+export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+export PATH="$ANDROID_SDK_ROOT/build-tools/35.0.0:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+export DT_MOBILE_VCPKG_ROOT="$work/vcpkg" DT_MOBILE_VCPKG_INSTALLED="$work/installed"
+export DT_MOBILE_ENGINE_BUILD="$work/build" DT_MOBILE_ENGINE_BUILD_TYPE=Release
+export DT_MOBILE_VCPKG_CLEAN_AFTER_BUILD=1 VCPKG_MAX_CONCURRENCY=4 CMAKE_BUILD_PARALLEL_LEVEL=4
+export VCPKG_DOWNLOADS="$work/downloads" VCPKG_DEFAULT_BINARY_CACHE="$work/binaries"
+mkdir -p "$ANDROID_USER_HOME" "$GRADLE_USER_HOME" "$VCPKG_DOWNLOADS" "$VCPKG_DEFAULT_BINARY_CACHE"
+python3 -B -m unittest discover -s mobile/dependencies/tests -v
+mobile/dependencies/build-android-engine.sh
+cmake --install "$DT_MOBILE_ENGINE_BUILD" --config Release --prefix "$work/engine-install" --strip
+python3 mobile/dependencies/stage-android-runtime.py --prefix "$work/engine-install" \
+  --library-root "$DT_MOBILE_VCPKG_INSTALLED/arm64-android/lib" \
+  --lensfun-data "$DT_MOBILE_VCPKG_INSTALLED/arm64-android/share/lensfun/version_1" \
+  --ndk "$ANDROID_NDK_HOME" --output "$work/runtime-stage"
+gradle --max-workers=2 --console=plain -p android -PdarktableRuntimeStage="$work/runtime-stage" \
+  :app:assembleDevDebug :app:assembleDevDebugAndroidTest :app:verifyDevDebugPrebuiltRuntimeApk
+pair=(--stage "$work/runtime-stage" --native-build "$DT_MOBILE_ENGINE_BUILD"
+      --apk android/app/build/outputs/apk/dev/debug/app-dev-debug.apk
+      --test-apk android/app/build/outputs/apk/androidTest/dev/debug/app-dev-debug-androidTest.apk)
+python3 mobile/tools/test-android-engine.py "${pair[@]}" --report "$work/engine-apks.json"
+```
+
+The audit runs the existing final APK verifier against the exact stage. It
+checks runtime hashes, dependencies, ARM64 ELF loads, JNI and module symbols,
+native version, package IDs, API floor, ZIP alignment and matching signatures.
+The main APK uses extracted native libraries. `zipalign -c -P 16 4` checks
+uncompressed entries. All runtime ELF load segments must independently support
+16 KiB pages. The package-only JSON records `androidExecution: NOT RUN`.
+Fresh keys and build metadata can change APK hashes between runs.
+
+### Run on ARM64 Android
+
+Use an unlocked ARM64 test device running Android API 26 or later. Enable USB
+debugging, authorize the host and choose its serial from `adb devices -l`.
+Use a clean test profile. The installer uses `-r -t` for the `.dev` package
+and its test APK. A differently signed development release conflicts with
+this package ID. The runner never uninstalls an existing app or clears data.
+
+```bash
+rev=446c736a38fb14f51343605c0780d347dc602f89
+curl -fL "https://codeload.github.com/gopro/gpr/tar.gz/$rev" -o "$work/gpr.tar.gz"
+echo "ddb09f4910f07f43e7d93dbda41d20a6af572be5ac7032052f2fa24b33aeeb0c  $work/gpr.tar.gz" | sha256sum -c -
+mkdir -p "$work/gpr"
+tar -xzf "$work/gpr.tar.gz" -C "$work/gpr" --strip-components=1 "gpr-$rev/data/samples/Fusion/GPBK7066.GPR"
+gpr="$work/gpr/data/samples/Fusion/GPBK7066.GPR"
+echo "c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247  $gpr" | sha256sum -c -
+adb devices -l
+read -rp 'ARM64 test serial > ' SERIAL
+python3 mobile/tools/test-android-engine.py "${pair[@]}" --serial "$SERIAL" \
+  --gpr "$gpr" --report "$work/device.json"
+```
+
+On an ARM64 emulator, append `--emulator-mode` with the actual image, host
+architecture and acceleration or diagnostic options. The boot wait defaults
+to 300 seconds. A connected ADB transport alone is insufficient. Check
+`adb -s "$SERIAL" shell getprop sys.boot_completed` for `1`. On failure,
+capture the emulator startup error and relevant lines from
+`adb -s "$SERIAL" logcat -b crash -d -t 100`. Keep serials, photos, private
+paths and raw logs out of public reports. Use a new report filename per run.
+
+The runner installs and launches the app and verifies the uploaded GPR
+before running the Fusion GPR and generated PNG JNI tests. It also requires
+two Compose cases for unavailability and cancellation. Both JNI tests check
+real preview edits, exact undo/redo, full-size PNG and JPEG decoding,
+close/reopen and unchanged source bytes. Missing runtime
+data, malformed GPR and cancellation must produce explicit failures. A
+successful report requires the exact runner counts, no skipped tests and
+completed native reports for the current run. The device JSON includes the
+ADB commands, device configuration, hashes, dimensions and failure phase.
+The PNG fixture is generated on Android, so its hash is recorded at runtime.
+This covers private app files. Picker, share and physical-device UI acceptance
+remain [A2](../docs/darktable-android-roadmap.md).
+
+### A1 validation on 2026-12-14
+
+The base is `7a537c2aceb5826c0f53fa9aa25095579b12d6f3` (merged PR #16)
+with local A1 changes. The isolated native build used that base and the
+unchanged darktable lock `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`
+with RawSpeed `0247e2382cabbb3bb3f74b482e208e027a6c41b8`.
+The roadmap's PR #15 snapshot is historical.
+
+**APK verification passed.** The commands above built a Release engine and
+two `devDebug` APKs for ARM64, minimum API 26, target API 35. The isolated
+build identified itself as `7a537c2ace-dirty` in both `version_gen.c` and
+`libdarktable.so`. The native source checkout was clean. The verifier matched
+all 830 assets and 115 engine libraries including 111 plugins, plus the pinned
+app library. The audit checked 31 JNI exports, core and plugin entry points,
+16 KiB ELF and ZIP alignment, the instrumentation target and both v2 signatures.
+
+| Input | SHA-256 |
+| --- | --- |
+| Main APK (43,397,446 bytes) | `fedad4fbe5d997ae6bc04c28d10cdeb8e6489410717cd11ec786ff37f416336f` |
+| Test APK (1,363,137 bytes) | `2500378a96bf16f6710080ee187f403185afa45c44d8fb6f853d8fdd4dfe4524` |
+| Shared debug certificate | `ad867bef3599873cd1c42f13d4aa8958949de164d0f053404e5bee3951b5c2a7` |
+| Stage manifest | `95a0cd4b7f8fc7e08321e3458d2f6fd1b34321de16f19fbe12497df872c1abc1` |
+| Module list | `730248ccec6bd25f5883cd1cf4fe35f71fa673cda1269514d47f5533344a6a07` |
+
+**ARM64 execution passed.** The [boot investigation](#a1-boot-investigation)
+below describes the guest. The final run used the APK pair above and the
+verified Fusion sample from the pinned archive. It reported `phase=complete`,
+`package=PASS` and `androidExecution=PASS`. Both JNI methods and both Compose
+tests passed in that run, with zero failures and zero skips.
+
+```bash
+python3 mobile/tools/test-android-engine.py "${pair[@]}" --serial emulator-5554 \
+  --gpr "$work/gpr/data/samples/Fusion/GPBK7066.GPR" \
+  --emulator-mode 'AOSP arm64-v8a-28_r02, Emulator 37.3.10 x86_64 TCG, SwiftShader, -singlestep -icount shift=0,align=off,sleep=on' \
+  --boot-timeout 300 --report "$work/a1-device-final.json"
+```
+
+An initial `adb exec-in` transfer returned success after writing only
+2,189,308 of 3,056,384 bytes. The test rejected this prefix at
+`source-hash-before`. The runner now uses `adb shell -T` and verifies the
+private file's SHA-256 before starting instrumentation. The one-hour test
+timeout uses the Android clock. The host allows up to two hours per
+instrumentation invocation under emulation.
+
+The GPR method passed all 47 phases with capability bits 3. Missing
+`darktablerc`, malformed input and requests on a cancelled session were
+rejected. No cancelled export was published. The GPR retained the pinned
+SHA-256 after export and after final close. The 192×185 RGBA preview changed
+from `a54528b1facfee9f4dc183146918d2f5d4bf2c80dacd78073c26f0b37e88a53f`
+to `2ce70d1de7672faba7f1f56829c3bffed8aefa71462dc638883524170f9334a1`
+after exposure. Undo and redo restored the corresponding pixels exactly.
+Reopening the original restored the first hash.
+
+The generated PNG passed 67 phases with 24 previews and six pixel edits.
+Its source SHA-256 remained
+`c6ef76f2260d8d96a8882e8687599dc433b2e76719450e1196c1f76920bcb5ec`
+through final close. Adding one stop to the color-adjusted image changed
+the RGB preview from
+`c5d6cdeee75d37b32e023dbeda7761b3ba5dac3fdc2f451b10099a0a4ce47c51`
+to `45c890efd8cdbf774864187e370664566a89039466bf6d296243a6a55f11c35b`.
+Undo and redo reproduced each preview exactly. Reopening the original
+restored its default exposure.
+
+Android decoded all four native exports and checked their MIME types and
+dimensions. After copying all four files out with `adb exec-out run-as`,
+an independent host check confirmed the dimensions, file hashes and
+nonuniform pixels. These hashes identify the files from this run. Repeating
+the generated PNG test produced different file hashes, with timestamps
+in the metadata changing between runs. ImageMagick `compare -metric AE`
+found zero differing pixels across runs for each format.
+
+| Input | Export | Pixels | Bytes | SHA-256 |
+| --- | --- | --- | ---: | --- |
+| Fusion GPR | PNG | 3104×3000 | 15,563,274 | `eff130ee491ff23fcd7e1f9135201d86d44f3b4a94545a3be1802b42d9d53f57` |
+| Fusion GPR | JPEG | 3104×3000 | 4,137,953 | `212e911ebdc262dfb73bbf1f5e83f9f3b3806cd60454dbf588e9e3d11de05ce5` |
+| Generated PNG | PNG | 32×24 | 15,375 | `2691c7dda486f15cd3a78232c58a0fb2e5eef3d5357d6df9f11c6d1d24e7f6ce` |
+| Generated PNG | JPEG | 32×24 | 15,391 | `b022e6ba1b27a0b67c0e44660f20b4a16bfa163cddacac966b788e5470dbd169` |
+
+Both Compose tests passed. The editor disabled opening a photo and showed
+an error when the engine was unavailable. During rendering, cancellation
+remained reachable and mutating actions were disabled. Coverage is limited
+to the ARM64 API 28 diagnostic guest with 4 KiB pages. Performance, 16 KiB
+device execution and the physical-device UI workflow in A2 remain untested.
+
+**Regression checks.** The following commands used the local A1 sources.
+The JVM tests use the host SDK 35/i7 JAR, SHA-256
+`33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f`.
+The [base CI build](https://github.com/togekk39/darktable-android/actions/runs/49322772465/job/151770322476)
+hit HTTP 429 downloading it. The Google-hosted Maven Central mirror provided
+identical bytes. Only this exact artifact version uses that additional source.
+
+```bash
+gradle --max-workers=2 --console=plain -p android :app:compileDevDebugAndroidTestKotlin \
+  :app:testDevDebugUnitTest :app:testDevReleaseUnitTest :app:lintDevDebug :app:lintDevRelease
+python3 -B -m unittest discover -s mobile/tests -p test_source_assembly.py -v
+python3 -B -m unittest discover -s mobile/dependencies/tests -v
+```
+
+| Check | Result |
+| --- | --- |
+| Source isolation | The upstream verifier and `git diff --check` passed. All six selected submodules matched their gitlinks. No changes to the upstream lock, patches, image processing code or codecs. |
+| JVM and Lint | With and without the prebuilt stage, Debug and Release each passed 198 tests, zero skips, 0 lint errors and 19 warnings |
+| Source assembly and runtime tooling | 17 and 48 tests passed respectively |
+| Standalone native CTest | 5 mobile, 2 introspection, 1 module layout and 1 sidecar test passed |
+| Desktop adapter on the base | [Debug](https://github.com/togekk39/darktable-android/actions/runs/49322772465/job/151770321808) and [Release](https://github.com/togekk39/darktable-android/actions/runs/49322772465/job/151770322398) each passed 27/27 |
+| Local desktop Release | 27/27 passed with `OMP_WAIT_POLICY=PASSIVE OMP_THREAD_LIMIT=2 ctest --test-dir "$host_build" -R '^dt_mobile_' --output-on-failure` after the [CI adapter build](../.github/workflows/android-ci.yml) |
+
+Local retries used the installed Lensfun database under the build's
+`share/lensfun` and limited CPU contention after a 600 s timeout. The engine
+test took 419.14 s with the original limit. A supplemental SDK 35 Robolectric
+run invoked the two Compose methods and both JNI methods against a Linux
+Release build. It used a host-only shim for Robolectric's recursive asset
+listing, a small data set and native graphics. The PNG and GPR methods passed
+67 and 47 phases respectively, including both decoders and source hashes.
+This uncovered obsolete field counts in the PNG test. The updated check
+includes all eleven default blending and mask fields on each color module.
+
+#### A1 boot investigation
+
+The x86-64 Linux host had a four-CPU quota, 16 GiB
+of RAM and no `/dev/kvm`. Emulator 37.3.10 (16970787) used the official
+AOSP `arm64-v8a-28_r02.zip` image (SHA-1
+`e209114dd0dfc2f4e0d328f5fd7367fec39ee1bd`, Linux 4.4.302), two guest CPUs
+and 2048 MiB of RAM. The standard launcher failed before guest startup.
+
+```text
+emulator -accel-check
+3
+KVM requires a CPU that supports vmx or svm
+emulator -avd a1 -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel off -show-kernel -logcat '*:W'
+FATAL        | Avd's CPU Architecture 'arm64' is not supported by the QEMU2 emulator on x86_64 host. System image must match the host architecture.
+```
+
+The [raw AArch64 backend diagnostic](../mobile/dependencies/PORTING_STATUS.md)
+used the SDK's `qemu-system-aarch64-headless` with the Ranchu machine,
+`cortex-a57`, SwiftShader, Vulkan disabled and no PCI audio device.
+The host device tree mapped the MMIO disks with system root `/dev/vda1`
+and vendor `/dev/block/platform/a003e00.virtio_mmio/by-name/vendor`.
+The kernel command line included
+`androidboot.boot_devices=a003600.virtio_mmio,a003e00.virtio_mmio`.
+The system, vendor, kernel and ramdisk images were unchanged.
+In normal software emulation ADB came
+online, but `sys.boot_completed` stayed empty past 300 s. Zygote was stopped.
+The crash buffer included these lines before any app installation.
+
+```text
+01-01 00:02:41.073  1327  1327 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x184 in tid 1327 (audioserver), pid 1327 (audioserver)
+01-01 00:03:03.989  1408  1431 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0xffffff8eea2b9001 in tid 1431 (HwBinder:1408_3), pid 1408 (audio@2.0-servi)
+```
+
+A fresh writable overlay and `-singlestep -icount shift=0,align=off,sleep=on`
+reached `sys.boot_completed=1` after about 34 minutes of host time. The
+emulator's later launcher message was `Boot completed in 2226441 ms`. ADB
+reported API 28, `arm64-v8a`, `aarch64`, 4096-byte pages, SELinux enforcing
+and both Zygote and SurfaceFlinger running. The [standalone instruction
+probe](#optional-arm64-emulator-instruction-diagnostic) exited 0 with
+`canaries=preserved all65536values=exact`. These diagnostics cannot establish
+a single cause for the previous PR's timeout or predict hardware performance.
+
+## Earlier expanded editor controls validation
 
 The current editor exposes the reviewed scalar and fixed-array parameters,
 curves, blending and parametric masks, native path/brush forms and node editors,
@@ -323,8 +577,9 @@ JNI plus the original `colisa` and `colorize` modules. Set
 `-e requireColorControls true` so a missing engine is a failure. It verifies all
 seven fields, native bounds, private-version rejection, native-to-Kotlin control
 discovery and initial selection, pixel changes, exact undo/redo and source hashes.
-The 19 preview calls include explicit priming and a strict repeatability check;
-the existing first-render observation on a host PNG is tracked in PORTING_STATUS.
+The previews include explicit priming and a strict repeatability check.
+The existing first-render observation on a host PNG is tracked in PORTING_STATUS.
+The A1 test also exercises exposure, export and reopen.
 
 ```sh
 "$ADB_BIN" -s "$TEST_SERIAL" shell am instrument -w -r \
@@ -386,15 +641,18 @@ APP_PACKAGE=org.example.darktableandroid.dev
 "$ADB_BIN" -s "$TEST_SERIAL" install -r /path/to/app-dev-debug.apk
 "$ADB_BIN" -s "$TEST_SERIAL" install -r /path/to/app-dev-debug-androidTest.apk
 "$ADB_BIN" -s "$TEST_SERIAL" shell run-as "$APP_PACKAGE" mkdir -p files/engine-smoke
-"$ADB_BIN" -s "$TEST_SERIAL" exec-in \
+"$ADB_BIN" -s "$TEST_SERIAL" shell -T \
   "run-as $APP_PACKAGE sh -c 'cat > files/engine-smoke/input.GPR'" \
   < /path/to/original/GPBK7066.GPR
+DEVICE_HASH=$("$ADB_BIN" -s "$TEST_SERIAL" shell run-as "$APP_PACKAGE" sha256sum files/engine-smoke/input.GPR)
+test "${DEVICE_HASH%% *}" = c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247 || exit 1
 APP_DATA_DIR=$("$ADB_BIN" -s "$TEST_SERIAL" shell run-as "$APP_PACKAGE" pwd | tr -d '\r')
 
 "$ADB_BIN" -s "$TEST_SERIAL" shell am instrument -w -r \
   -e class org.example.darktableandroid.nativecore.NativeEngineSmokeTest \
   -e inputFile "$APP_DATA_DIR/files/engine-smoke/input.GPR" \
   -e expectedWidth 3104 -e expectedHeight 3000 \
+  -e expectedSha256 c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247 \
   -e timeout_msec 3600000 \
   "$APP_PACKAGE.test/androidx.test.runner.AndroidJUnitRunner"
 
@@ -412,11 +670,10 @@ The single execution test checks the real engine and VC-5 capability bits,
 runtime extraction/configuration, original RAW open, actual preview pixels,
 exposure changes, Kelvin/tint through the shared desktop calculation core,
 pixel-exact undo/redo, new default exposure instances with independent settings,
-topology undo/redo and retired-selector rejection, native full-size PNG export and Android PNG decoding,
+topology undo/redo and retired-selector rejection, native full-size PNG and JPEG export and Android decoding,
 source SHA-256 protection, and close/reopen with the original pixels restored.
-The PNG check establishes full dimensions and decodability; it does not compare
-that export against a second unedited full-resolution export. Preview edit
-changes are compared separately.
+Export checks establish format, full dimensions and decodability. Pixel
+comparisons use the previews. There is no second unedited full-size export.
 The current test requires the native `canCreateInstance` capability and fails an
 older engine instead of skipping those checks. Use a matching main/test APK pair.
 

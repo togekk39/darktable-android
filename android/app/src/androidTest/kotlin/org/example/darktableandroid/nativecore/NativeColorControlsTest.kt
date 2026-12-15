@@ -33,6 +33,11 @@ class NativeColorControlsTest {
     private val report = JSONObject()
     private val phases = JSONArray()
     private val edits = JSONArray()
+    // both modules expose blend and mask controls alongside their own parameters
+    private val sharedFields = setOf("blend.enabled", "blend.opacity", "blend.reverse", "blend.drawn_invert",
+        "blend.mode", "blend.parametric.enabled", "mask.add.circle", "mask.add.ellipse", "mask.add.path",
+        "mask.add.gradient", "mask.add.brush")
+    private var previewCount = 0
     private val started = SystemClock.elapsedRealtime()
     private lateinit var resultFile: AtomicFile
 
@@ -41,6 +46,7 @@ class NativeColorControlsTest {
         val required = InstrumentationRegistry.getArguments().getString("requireColorControls") == "true"
         val directory = File(context.filesDir, "color-controls").apply { check(mkdirs() || isDirectory) }
         resultFile = AtomicFile(File(directory, "result.json"))
+        report.put("runId", InstrumentationRegistry.getArguments().getString("runId"))
         report.put("status", "running").put("phase", "prepare-fixture").put("required", required)
             .put("phases", phases).put("edits", edits).put("packageName", context.packageName)
             .put("device", JSONObject().put("sdk", Build.VERSION.SDK_INT).put("fingerprint", Build.FINGERPRINT))
@@ -85,9 +91,15 @@ class NativeColorControlsTest {
                 rejectEdit(handle, "colorize", "version", 2.0)
             }
             phase("discover-native-parameters-in-mobile-model") {
-                val models = parseModules(NativeCore.listModules(handle))
-                assertEquals(3, models.single { it.operation == "colisa" }.parameters.size)
-                assertEquals(4, models.single { it.operation == "colorize" }.parameters.size)
+                val json = NativeCore.listModules(handle)
+                val native = JSONArray(json)
+                val models = parseModules(json)
+                for(operation in listOf("colisa", "colorize")) {
+                    val item = (0 until native.length()).map(native::getJSONObject)
+                        .single { it.getString("operation") == operation }
+                    assertEquals(fields(item).map { it.getString("name") },
+                        models.single { it.operation == operation }.parameters.map { it.name })
+                }
                 assertEquals("exposure", models.initialControlModule())
                 val ordered = models.controlsFirst()
                 assertTrue(ordered.dropWhile { it.hasEditableControls }.none { it.hasEditableControls })
@@ -130,16 +142,38 @@ class NativeColorControlsTest {
                     NativeCore.undo(handle)
                 }
             }
+            phase("enable-exposure") { NativeCore.setModuleEnabled(handle, "exposure", true) }
+            val exposureBaseline = phase("preview-before-exposure") { preview(handle) }
+            val exposure = parameter(module(handle, "exposure"), "exposure").getDouble("value")
+            checkPixelEdit(handle, "exposure", "exposure", exposure + 1.0, exposureBaseline)
+            phase("commit-exposure-for-export") { NativeCore.redo(handle) }
+            for(format in listOf("png", "jpeg")) {
+                phase("export-and-decode-$format") {
+                    val output = File(input.parentFile, "edited.$format")
+                    NativeCore.exportImage(handle, output.absolutePath, format, 95)
+                    val key = if(format == "png") "export" else "jpegExport"
+                    report.put(key, NativeEngineSmokeTest.verifyExport(output, format, 32, 24))
+                }
+            }
             phase("source-hash-after-color-edits") {
-                report.put("sourceSha256After", sha256(input))
-                assertEquals(before, sha256(input))
+                val after = sha256(input)
+                report.put("sourceSha256After", after)
+                assertEquals(before, after)
             }
             phase("close-native-color-session") { NativeCore.close(handle); handle = 0L }
-            phase("source-hash-after-close") {
-                report.put("sourceSha256AfterFinalClose", sha256(input))
-                assertEquals(before, sha256(input))
+            phase("reopen-original-png") {
+                handle = NativeCore.open(input.absolutePath)
+                assertTrue(handle != 0L)
+                assertEquals(exposure, parameter(module(handle, "exposure"), "exposure").getDouble("value"), 0.0)
+                report.put("reopenedPreviewSha256", sha256(preview(handle)))
             }
-            report.put("status", "passed").put("phase", "complete").put("previewCount", 19)
+            phase("close-reopened-png") { NativeCore.close(handle); handle = 0L }
+            phase("source-hash-after-close") {
+                val after = sha256(input)
+                report.put("sourceSha256AfterFinalClose", after)
+                assertEquals(before, after)
+            }
+            report.put("status", "passed").put("phase", "complete").put("previewCount", previewCount)
                 .put("previewRgbBytes", 32 * 24 * 3)
             save()
         } catch(failure: org.junit.AssumptionViolatedException) {
@@ -158,10 +192,12 @@ class NativeColorControlsTest {
 
     private fun verifyFields(handle: Long, operation: String, expected: Map<String, Pair<Double, Double>>) {
         val items = fields(module(handle, operation))
-        assertEquals(expected.keys, items.map { it.getString("name") }.toSet())
-        assertEquals(expected.size, items.size)
+        val names = expected.keys + sharedFields
+        assertEquals(names, items.map { it.getString("name") }.toSet())
+        assertEquals(names.size, items.size)
         for(item in items) {
             val name = item.getString("name")
+            if(name in sharedFields) continue
             assertEquals("float", item.getString("type"))
             assertEquals(expected.getValue(name).first, item.getDouble("min"), 0.0)
             assertEquals(expected.getValue(name).second, item.getDouble("max"), 0.0)
@@ -209,6 +245,7 @@ class NativeColorControlsTest {
     private fun preview(handle: Long): ByteArray {
         val dimensions = IntArray(2)
         val pixels = NativeCore.renderPreview(handle, 32, 24, dimensions)
+        previewCount++
         assertEquals(32, dimensions[0]); assertEquals(24, dimensions[1])
         assertEquals(32 * 24 * 4, pixels.size)
         // Compare color bytes, so an alpha-only difference cannot satisfy the
