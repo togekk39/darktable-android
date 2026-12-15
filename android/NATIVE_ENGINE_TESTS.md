@@ -255,6 +255,116 @@ probe](#optional-arm64-emulator-instruction-diagnostic) exited 0 with
 `canaries=preserved all65536values=exact`. These diagnostics cannot establish
 a single cause for the previous PR's timeout or predict hardware performance.
 
+## Phase A2
+
+Use a dedicated physical ARM64 phone running Android API 26 or later. Keep
+the screen unlocked and authorize USB debugging. Use the A1 environment,
+verified runtime stage and [pinned GoPro Fusion fixture](#run-on-arm64-android).
+Install ImageMagick on the host for independent PNG decoding. The A1 and A2
+apps share a package ID. Use a clean test phone if the signing keys differ.
+Keep existing apps and data intact.
+
+### Run the phone checklist
+
+From the repository root, build the non-debuggable development APK using the
+same source revision as the engine. Local builds here use the debug key.
+For an already installed, matching APK, skip the install command.
+
+```bash
+commit=$(git rev-parse HEAD)
+gradle -p android --max-workers=3 --console=plain -PdarktableRuntimeStage="$work/runtime-stage" \
+  :app:assembleDevRelease :app:verifyDevReleasePrebuiltRuntimeApk
+apk=android/app/build/outputs/apk/dev/release/app-dev-release.apk
+digest=$(sha256sum "$apk" | cut -d' ' -f1)
+adb devices -l
+read -rp 'Physical test phone serial > ' SERIAL
+adb -s "$SERIAL" install "$apk"
+python3 -B mobile/tools/test-android-engine.py --ui-release "$commit" "$digest" \
+  --stage "$work/runtime-stage" --apk "$apk" --serial "$SERIAL" --gpr "$gpr" \
+  --report "$work/a2-ui.json"
+```
+
+For a published APK, use the full commit and SHA-256 from its successful
+development release job. Verify the downloaded file before installation.
+Omit `--stage` only when relying on that job's runtime verification. The
+report then marks local stage verification as unperformed. A moving
+`dev-latest` tag alone cannot identify the tested build.
+
+Use a fresh report path each time. The runner checks the installed APK,
+device and fixture, then creates a unique folder in Downloads. Follow the
+terminal prompts on the phone and answer `pass`, `fail` or `blocked`.
+
+1. Open the GPR in the Android picker. Save all three PNGs in the indicated
+   folder with both maximum dimensions at zero and identical encoder settings.
+   Save `baseline.png` before edits. Adjust exposure, white balance and AgX.
+   Check rotation, Home/Recents and activity recreation via app language.
+2. Crop to the center 75% on both axes. Undo the crop for `edited.png`
+   (3104×3000), then redo it for `cropped.png` (2328×2250). Reopen both
+   outputs and switch back to the GPR. Share the GPR and its extensionless
+   copy through a file manager. Confirm recovery from the truncated GPR.
+3. Cancel an active export and check Undo, the destination and the earlier
+   outputs. The editor waits for synchronous encoding or writing to return
+   before cleanup. A provider can refuse deletion of the new document.
+   Close and reopen the editor. Test revoked write access and a full quota
+   using disposable provider storage. Leave the phone's own storage alone.
+   Mark unavailable scenarios or a missed cancellation window `blocked`.
+
+The JSON separates operator observations from measured evidence. It records
+device model, API, ABI, page size, hashes, decoded dimensions and pixel
+signatures. Both full-size PNGs must have nonuniform and different pixels.
+The runner rechecks the inputs, exports and installed APK and counts app
+crashes and ANRs in the Android event buffer. Logs can roll over, so verify
+stability and unexpected native exceptions on the phone as well. The report
+excludes raw logs, photos and device serials. The test folder stays on the
+phone for inspection.
+
+### A2 local validation
+
+**BLOCKED — Android execution.** Base `c77a3b1b1d6225bac31caee30093a8f68fbdd7de`
+([PR #17](https://github.com/togekk39/darktable-android/pull/17)) plus local
+Android changes, upstream `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`.
+The [signed development build](https://github.com/togekk39/darktable-android/actions/runs/49425254839/job/152135819654)
+predates the cancellation fix. This run reused its verified ARM64 engine.
+All 116 native libraries and 830 runtime assets matched byte for byte in
+both local APKs. The module list matched the CI digest
+`730248ccec6bd25f5883cd1cf4fe35f71fa673cda1269514d47f5533344a6a07`.
+APK v2 signature and 16 KiB alignment checks passed. The local signing
+certificate differs from the published certificate.
+
+| APK | SHA-256 |
+| --- | --- |
+| Published base | `84b1c48add51a56047e19b9902673a01c18a8547ba9ca50835bb49063c40faa5` |
+| Local devRelease with fix | `087052e92d1c41ded0f99b5d4bdd891e70d192b05e48026a718d3b15a24796af` |
+| Local devDebug | `fad248ce7898460598dbb2fe547da48c20fc26645c62d24e67bec2433d315526` |
+| Local devDebugAndroidTest | `b225d9b11fb80cec1ba795ea830e810ad958087cbde8b58b025fc6b1ca08064d` |
+
+The command above with the local APK and no `--serial` passed package and
+stage verification. `adb devices -l` listed no devices and
+`adb -d get-serialno` returned `error: no devices found`. No physical UI,
+device page size, source integrity after editing, output pixels or stability
+results are available. A1 emulator results do not satisfy this gate.
+
+The [base Android CI job](https://github.com/togekk39/darktable-android/actions/runs/49425254638/job/152135819127)
+hit HTTP 429 fetching the Robolectric SDK. With dependencies cached, these
+local checks passed. The unit and lint tasks also passed without the stage.
+
+```bash
+gradle -p android --max-workers=3 --console=plain --offline -PdarktableRuntimeStage="$work/runtime-stage" \
+  :app:testDevDebugUnitTest :app:testDevReleaseUnitTest :app:lintDevDebug :app:lintDevRelease \
+  :app:assembleDevDebug :app:assembleDevDebugAndroidTest :app:assembleDevRelease \
+  :app:verifyDevDebugPrebuiltRuntimeApk :app:verifyDevReleasePrebuiltRuntimeApk
+python3 -B -m unittest discover -s mobile/dependencies/tests
+python3 -B -m unittest discover -s mobile/tests -p test_source_assembly.py
+```
+
+Each variant passed 205 JVM tests with zero skips, 0 lint errors and 19
+warnings. Seven SDK 35 Robolectric cases use a test encoder and document
+streams to exercise cancellation, replacement, cleanup and write errors.
+Before the fix, canceling during encoding discarded the session and returned
+the editor to `Empty`. Runtime tooling passed 53 tests, source assembly passed
+17 and the standalone host suites passed 9 CTest cases. The Android
+instrumentation APK was built. Execution on hardware remains pending.
+
 ## Earlier expanded editor controls validation
 
 The current editor exposes the reviewed scalar and fixed-array parameters,

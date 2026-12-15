@@ -86,6 +86,8 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 
 ### A2 — Physical-device acceptance and real UI workflow
 
+> [PR #17](https://github.com/togekk39/darktable-android/pull/17) 已合併 A1。以 `c77a3b1b1d` 為基準的 A2 修正版已通過本機封裝檢查，但目前沒有連線的 ARM64 實體手機。A2 與 Phase A 仍為 **BLOCKED**，詳見[真機驗收步驟與測試紀錄](../android/NATIVE_ENGINE_TESTS.md#phase-a2)。
+
 - 在至少一台可用的 ARM64 實體 Android 手機，以相同 commit 的 engine-enabled APK 執行完整 UI 測試，而不只測 JNI。其他 API 或 16 KiB page-size 裝置依可用設備擴大驗證；無設備須列為 coverage gap。
 - 測試 Android 文件選擇器、檔案管理員 Share、無副檔名 URI、實際 GPR、曝光／白平衡／AgX、裁切、Undo/Redo、全解析度輸出、匯出到外部儲存位置及輸出檔重新開啟。
 - 檢查旋轉、App 背景／前景、Activity 重建、取消、關閉照片、連續開啟不同照片、權限失效、低儲存空間與破損檔案。此階段驗證現有 session 行為；跨程序恢復功能交給 Phase C，不混淆功能缺口與崩潰。

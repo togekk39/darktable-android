@@ -12,6 +12,8 @@ For [roadmap A1](../docs/darktable-android-roadmap.md), follow the
 [engine APK build and ARM64 tests](NATIVE_ENGINE_TESTS.md#phase-a1).
 The default build only provides the dependency bridge. Pass a verified
 `darktableRuntimeStage` to package the photo processing engine.
+Use the [A2 physical phone checklist](NATIVE_ENGINE_TESTS.md#phase-a2) to
+test the system picker, sharing, editing and external export with `devRelease`.
 
 The Android UI opens one document directly into a fixed split editor: preview
 above, tool controls below, with four persistent bottom tabs and no app-title

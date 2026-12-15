@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """test report parsing with synthetic fixtures without running Android"""
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -54,8 +56,9 @@ class EngineReportTest(unittest.TestCase):
     def test_page_size_with_and_without_getconf(self):
         self.assertEqual(smoke.page_size("16384"), 16384)
         self.assertEqual(smoke.page_size("KernelPageSize:        4 kB"), 4096)
-        with self.assertRaises(ValueError):
-            smoke.page_size("")
+        for value in ("", "0", "KernelPageSize: 0 kB"):
+            with self.assertRaises(ValueError):
+                smoke.page_size(value)
 
     def test_runner_checks_final_code_count_and_skips(self):
         passed = "INSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\nINSTRUMENTATION_CODE: -1"
@@ -88,3 +91,114 @@ class EngineReportTest(unittest.TestCase):
                     data[key][field] = value
                     with self.subTest(raw=raw, key=key, field=field), self.assertRaises(ValueError):
                         smoke.check_report(data, "current", raw)
+
+
+class PhysicalUiReportTest(unittest.TestCase):
+    def test_release_hash_checked_before_any_device_access(self):
+        with patch.object(smoke, "command") as command, self.assertRaisesRegex(ValueError, "release APK hash"):
+            smoke.audit_release(path, "a" * 40, "0" * 64)
+        command.assert_not_called()
+
+    def test_wrong_device_or_apk_stops_before_writing_files(self):
+        args = SimpleNamespace(gpr=None, serial="private")
+        for properties, error in (
+            (["1", "28", "arm64-v8a", "aarch64", "1", "4096", "AVD"], "Physical"),
+            (["1", "35", "arm64-v8a", "aarch64", "", "", "16384", "AVD", "ranchu"], "Physical"),
+            (["1", "35", "arm64-v8a", "aarch64", "", "", "4096", "Phone", "soc",
+              "package:/data/app/test/base.apk", "b" * 64], "Installed APK differs"),
+        ):
+            with patch.object(smoke, "sha256", return_value=smoke.GPR), patch.object(
+                smoke, "command", side_effect=properties
+            ) as command, self.assertRaisesRegex(ValueError, error):
+                smoke.run_physical_ui(args, {"apkSha256": "a" * 64})
+            self.assertFalse(any("mkdir" in call.args or "push" in call.args for call in command.call_args_list))
+
+    def test_png_requires_complete_transfer_and_decoded_dimensions(self):
+        def adb(op, *args):
+            if op == "pull":
+                args[1].write_bytes(path.read_bytes())
+            else:
+                return smoke.sha256(path)
+
+        for size, cropped, valid in (("3104 3000", False, True), ("2328 2250", True, True),
+                                     ("3104 3000", True, False), ("192 185", False, False)):
+            with patch.object(smoke, "command", return_value=f"PNG {size} {'a' * 64} 1"):
+                if valid:
+                    self.assertEqual(smoke.inspect_png(adb, "photo.png", cropped)["sha256"], smoke.sha256(path))
+                else:
+                    with self.assertRaisesRegex(ValueError, "Expected"):
+                        smoke.inspect_png(adb, "photo.png", cropped)
+        with patch.object(smoke, "device_hash", return_value="0" * 64), self.assertRaisesRegex(ValueError, "transfer"):
+            smoke.inspect_png(adb, "photo.png", False)
+
+    def run_ui(self, answers=None, events="", identical=False, source_changed=False):
+        # synthetic ADB responses exercise the report contract without installing an app
+        digest = "a" * 64
+        source_reads = 0
+
+        def command(tool, selector, serial, op, *args):
+            nonlocal source_reads
+            self.assertEqual((tool, selector, serial), ("adb", "-s", "private"))
+            if op == "push":
+                return ""
+            self.assertEqual(op, "shell")
+            if args[0] == "getprop":
+                return {"sys.boot_completed": "1", "ro.build.version.sdk": "35", "ro.product.cpu.abi": "arm64-v8a",
+                        "ro.product.model": "test model"}.get(args[1], "")
+            if args[0] == "sha256sum":
+                if args[1].endswith("base.apk"):
+                    return digest
+                if args[1].endswith(".png"):
+                    return "c" * 64
+                source_reads += 1
+                return "0" * 64 if source_changed and source_reads > 2 else smoke.GPR
+            return {"uname": "aarch64", "getconf": "16384", "pm": "package:/data/app/test/base.apk",
+                    "am": "Status: ok", "date": "1234", "logcat": events, "test": "empty",
+                    "cp": "", "mkdir": "", "head": ""}[args[0].split()[0]]
+
+        def png(adb, remote, cropped):
+            return {"sha256": "c" * 64, "pixelSignature": "a" if identical else remote.split("/")[-1]}
+
+        def observe(report, step, instruction):
+            report["phase"] = step
+            answer = (answers or {}).get(step, "PASS")
+            report["observations"][step] = answer
+            return answer
+
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "result.json"
+            argv = ["runner", "--ui-release", "b" * 40, digest, "--apk", "release.apk", "--serial", "private",
+                    "--gpr", "fixture.GPR", "--report", str(report)]
+            with patch("sys.argv", argv), patch.object(smoke, "command", side_effect=command), \
+                    patch.object(smoke, "audit_release", return_value={"apkSha256": digest}), \
+                    patch.object(smoke, "sha256", return_value=smoke.GPR), patch.object(smoke, "observe", observe), \
+                    patch.object(smoke, "inspect_png", png), patch.object(smoke.shutil, "which", return_value="magick"), \
+                    patch("builtins.print"):
+                status = smoke.main()
+            saved = json.loads(report.read_text())
+            self.assertEqual(status == 0, saved["androidExecution"] == "PASS")
+            self.assertNotIn("private", report.read_text())
+            return saved
+
+    def test_complete_ui_report_separates_observations_and_evidence(self):
+        report = self.run_ui(events=f"am_anr: [0,1,{smoke.APP}.other,private]")
+        self.assertEqual(report["androidExecution"], "PASS")
+        self.assertEqual(report["device"]["pageSize"], 16384)
+        self.assertEqual(report["observations"]["redo"], "PASS")
+        self.assertEqual(report["observations"]["noNativeException"], "PASS")
+        self.assertEqual(report["eventCounts"], {"am_crash": 0, "am_anr": 0})
+        self.assertEqual(set(report["exports"]), {"baseline", "edited", "cropped"})
+        self.assertEqual(report["sourceSha256After"], smoke.GPR)
+
+    def test_missing_phone_checks_remain_blocked_and_never_hide_failures(self):
+        for step in ("picker", "lowStorage"):
+            report = self.run_ui(answers={step: "BLOCKED"})
+            self.assertIn("BLOCKED", report["androidExecution"])
+            self.assertEqual(report["sourceSha256After"], smoke.GPR)
+        for options in (dict(answers={"cancel": "FAIL", "lowStorage": "BLOCKED"}), dict(identical=True),
+                        dict(answers={"picker": "BLOCKED"}, source_changed=True),
+                        dict(answers={"noNativeException": "FAIL"}),
+                        dict(events=f"am_anr: [0, 1, {smoke.APP}, private]"),
+                        dict(events=f"am_crash: [0,1,{smoke.APP}:worker,private]")):
+            with self.subTest(options=options):
+                self.assertEqual(self.run_ui(**options)["androidExecution"], "FAIL")
