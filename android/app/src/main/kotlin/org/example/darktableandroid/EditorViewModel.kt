@@ -497,6 +497,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         work = engineScope.launch {
             var temporary: File? = null
             var committed = false
+            var failureMessage: String? = null
             try {
                 withContext(nativeDispatcher) {
                     // Reuse the current session's advertised encoder, not metadata reconstructed
@@ -527,16 +528,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                     }
+                    ensureActive()
                     committed = true
                 }
-                if(request == generation.get()) mutableState.value = current.copy(
-                    notice = getApplication<Application>().getString(R.string.export_complete))
             } catch(_: CancellationException) {
             } catch(failure: Throwable) {
-                if(request == generation.get()) mutableState.value = current.copy(notice = errorMessage(failure))
+                failureMessage = errorMessage(failure)
             } finally {
-                withContext(NonCancellable + Dispatchers.IO) { temporary?.delete() }
-                if(!committed) removeNewExport(target)
+                withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { temporary?.delete() }
+                    if(!committed) removeNewExport(target)
+                    if(request == generation.get()) mutableState.value = current.copy(
+                        notice = if(committed) getApplication<Application>().getString(R.string.export_complete)
+                                 else failureMessage)
+                }
             }
         }
     }
@@ -548,6 +553,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancel(showState: Boolean = true) {
+        if(showState) {
+            val active = mutableState.value as? EditorState.Working ?: return
+            if(active.stage == EditorState.Stage.CANCELLING) return
+            if(active.stage == EditorState.Stage.EXPORTING) {
+                // mobile/core/dt_mobile.c:483 cancels the entire session permanently
+                // keep the history and discard the private export when the encoder returns
+                mutableState.value = EditorState.Working(EditorState.Stage.CANCELLING, active.previous)
+                work?.cancel()
+                return
+            }
+        }
         pendingSource = null
         toneTargets.clear()
         val request = generation.incrementAndGet()

@@ -2,10 +2,20 @@ name: Android CI and dev release
 on:
   push:
     branches: [master, feature/android-raw-editor]
-    paths: ["android/**", "mobile/**", "src/**", "tools/introspection/**", "mobile/tests/module-layout/**", "mobile/tests/sidecar/**", "CMakeLists.txt", "cmake/**", ".github/workflows/android-ci.yml"]
+    paths: &android_paths
+      - "android/**"
+      - "mobile/**"
+      - "src/**"
+      - "tools/introspection/**"
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - ".gitmodules"
+      - ".github/actions/stage-android-engine/**"
+      - ".github/workflows/android-ci.yml"
+      - ".github/workflows/android-dev-release.yml"
   pull_request:
     branches: [master]
-    paths: ["android/**", "mobile/**", "src/**", "tools/introspection/**", "mobile/tests/module-layout/**", "mobile/tests/sidecar/**", "CMakeLists.txt", "cmake/**", ".github/workflows/android-ci.yml"]
+    paths: *android_paths
   workflow_dispatch:
 env:
   ANDROID_ABI: arm64-v8a
@@ -19,7 +29,7 @@ permissions:
   contents: read
 concurrency:
   group: android-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 jobs:
   desktop-engine-adapter:
     # This checks the real adapter and pixelpipe. The Android dependency-only
@@ -133,7 +143,7 @@ jobs:
         run: cmake -S mobile -B build/mobile -DDT_MOBILE_BUILD_TESTS=ON && cmake --build build/mobile && ctest --test-dir build/mobile --output-on-failure
       - name: Offline Android runtime staging and APK verification tests
         run: python3 -B -m unittest discover -s mobile/dependencies/tests -v
-      - name: Lint, unit tests, and dev release
+      - name: Lint, unit tests and dependency-only build check
         working-directory: android
         run: ./gradlew --no-daemon lintDevRelease testDevReleaseUnitTest assembleDevRelease
       - name: Verify APK and checksum
@@ -151,7 +161,7 @@ jobs:
           sha256sum "$APK" > "$APK.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: dev-release-${{ github.sha }}
+          name: dependency-check-${{ github.sha }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
             android/app/build/outputs/apk/dev/release/*.apk*
@@ -161,3 +171,19 @@ jobs:
             android/app/build/reports/**
             android/app/build/test-results/**
             build/mobile/Testing/**
+
+  dev-release:
+    needs: [build, desktop-engine-adapter]
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]'))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/android-dev-release.yml
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+      ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEY_ALIAS || '' }}
+      ANDROID_KEY_PASSWORD: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEY_PASSWORD || '' }}

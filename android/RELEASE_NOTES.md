@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Canceling an export keeps the photo open with its edits and Undo history.
+  If the encoder or storage provider is busy, cancellation may take a moment.
 - The editor now uses darktable `932be3daa0` and its updated RawSpeed decoder.
   This includes fixes for flipped masks, rotated overlays and color mapping
   in black pixels, plus noise profiles for the OM-5 Mark II and Lumix DC-L10.

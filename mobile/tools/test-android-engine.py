@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""audit a devDebug engine APK pair and optionally run the ARM64 smoke tests"""
+"""audit devDebug and run ARM64 smoke tests, or guide physical UI testing of a signed dev release"""
 from __future__ import annotations
 
 import argparse
@@ -10,10 +10,13 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "org.example.darktableandroid"
@@ -54,14 +57,14 @@ def check_symbols(libs, nm):
     return len(methods)
 
 
-def signer(apk, package):
+def signer(apk, package, *, debug=True):
     badging = command("aapt2", "dump", "badging", apk)
     lines = badging.splitlines()
     require(badging.startswith(f"package: name='{package}' ") and "minSdkVersion:'26'" in lines
             and "targetSdkVersion:'35'" in lines, f"Expected {package} with minSdk 26 and targetSdk 35")
     if package == APP:
-        require("application-debuggable" in lines and "native-code: 'arm64-v8a'" in lines,
-                "Smoke tests require a debuggable ARM64 APK")
+        require(("application-debuggable" in lines) == debug and "native-code: 'arm64-v8a'" in lines,
+                "Expected a debuggable ARM64 APK" if debug else "Expected a non-debuggable ARM64 release APK")
     else:
         manifest = command("aapt2", "dump", "xmltree", apk, "--file", "AndroidManifest.xml")
         require(re.search(r'android:targetPackage\(0x[0-9a-f]+\)="' + re.escape(APP) + '"', manifest)
@@ -73,11 +76,16 @@ def signer(apk, package):
     return digests[0]
 
 
-def audit(args):
+def verify_runtime(args):
     runtime = json.loads(command(sys.executable, ROOT / "mobile/dependencies/verify-android-runtime-stage.py",
                                  "--stage", args.stage, "--apk", args.apk))
     # the verifier's status covers packaging only
     runtime.pop("status", None)
+    return runtime
+
+
+def audit(args):
+    runtime = verify_runtime(args)
     digest = signer(args.apk, APP)
     require(digest == signer(args.test_apk, APP + ".test"), "Main and test APK signers differ")
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
@@ -145,8 +153,24 @@ def page_size(output):
     if output.isdecimal() and int(output) > 0:
         return int(output)
     match = re.fullmatch(r"KernelPageSize:\s+(\d+) kB", output)
-    require(match, "Cannot determine device page size")
+    require(match and int(match[1]) > 0, "Cannot determine device page size")
     return int(match[1]) * 1024
+
+
+def device_info(adb, emulator_mode):
+    api = int(adb("shell", "getprop", "ro.build.version.sdk"))
+    abi = adb("shell", "getprop", "ro.product.cpu.abi")
+    arch = adb("shell", "uname", "-m")
+    emulator = bool(emulator_mode) or adb("shell", "getprop", "ro.kernel.qemu") == "1" or (
+        adb("shell", "getprop", "ro.boot.qemu") == "1")
+    pages = adb("shell", "getconf PAGESIZE 2>/dev/null || grep -m1 ^KernelPageSize /proc/self/smaps")
+    return dict(api=api, abi=abi, arch=arch, model=adb("shell", "getprop", "ro.product.model"),
+                pageSize=page_size(pages), emulator=emulator)
+
+
+def require_arm64(device):
+    require(device["api"] >= 26 and device["abi"] == "arm64-v8a" and device["arch"] == "aarch64",
+            "ARM64 Android API 26+ required")
 
 
 def copy_fixture(adb, source, fixture):
@@ -191,16 +215,9 @@ def run_device(args, report):
         time.sleep(3)
 
     report["phase"] = "device"
-    api = int(adb("shell", "getprop", "ro.build.version.sdk"))
-    abi = adb("shell", "getprop", "ro.product.cpu.abi")
-    arch = adb("shell", "uname", "-m")
-    emulator = bool(args.emulator_mode) or adb("shell", "getprop", "ro.kernel.qemu") == "1" or (
-        adb("shell", "getprop", "ro.boot.qemu") == "1")
-    pages = adb("shell", "getconf PAGESIZE 2>/dev/null || grep -m1 ^KernelPageSize /proc/self/smaps")
-    report["device"] = dict(api=api, abi=abi, arch=arch, model=adb("shell", "getprop", "ro.product.model"),
-                            pageSize=page_size(pages), emulator=emulator)
-    require(api >= 26 and abi == "arm64-v8a" and arch == "aarch64", "ARM64 Android API 26+ required")
-    require(not emulator or args.emulator_mode, "Specify --emulator-mode for emulated execution")
+    report["device"] = device_info(adb, args.emulator_mode)
+    require_arm64(report["device"])
+    require(not report["device"]["emulator"] or args.emulator_mode, "Specify --emulator-mode for emulated execution")
     report["phase"] = "install"
     for apk in (args.apk, args.test_apk):
         print(f"Installing {apk.name}", flush=True)
@@ -255,10 +272,188 @@ def run_device(args, report):
     report["workspaceTests"] = 2
 
 
+def audit_release(apk, commit, digest):
+    # a published release has no local build tree. Bind the run to the independently verified APK
+    require(re.fullmatch("[0-9a-f]{40}", commit) and sha256(apk) == digest, "Invalid commit or release APK hash")
+    lock = json.loads(command("git", "-C", ROOT, "show", f"{commit}:mobile/upstream-lock.json"))
+    cert = signer(apk, APP, debug=False)
+    with zipfile.ZipFile(apk) as archive:
+        libraries = "lib/arm64-v8a/"
+        for name in ("libdt_mobile", "libdt_iop_exposure", "libdt_iop_temperature", "libdt_iop_agx",
+                     "libdt_iop_crop", "libdt_format_png"):
+            require(archive.getinfo(libraries + name + ".so").file_size, f"Missing engine component {name}")
+        require(archive.getinfo("assets/darktable-runtime/data/darktablerc").file_size, "Missing engine data")
+        version = re.search(rb"darktable ([0-9a-f]{7,40}(?:-dirty)?)\0", archive.read(libraries + "libdarktable.so"))
+        require(version and commit.startswith(version[1].decode().removesuffix("-dirty")), "Different native revision")
+    return dict(variant="devRelease", sourceBaseCommit=commit, upstream=lock["upstream"]["commit"],
+                apkSha256=digest, signerSha256=cert, nativeVersion=version[1].decode())
+
+
+def device_hash(adb, path):
+    fields = adb("shell", "sha256sum", shlex.quote(path)).split()
+    require(fields and re.fullmatch("[0-9a-f]{64}", fields[0]), "Missing device SHA-256")
+    return fields[0]
+
+
+def installed_hash(adb):
+    path = adb("shell", "pm", "path", APP)
+    require(re.fullmatch(r"package:/[^\r\n]+/base\.apk", path), "Install the single signed development APK first")
+    return device_hash(adb, path.removeprefix("package:"))
+
+
+def inspect_png(adb, remote, cropped):
+    # compare decoded pixels separately from file hashes, which include export timestamps
+    with tempfile.TemporaryDirectory() as directory:
+        local = Path(directory) / "export.png"
+        adb("pull", remote, local)
+        digest = device_hash(adb, remote)
+        require(sha256(local) == digest, "Export changed during transfer")
+        pixels = command(shutil.which("magick") or "convert", "-regard-warnings", f"png:{local}",
+                         "-format", "%m %w %h %# %[fx:standard_deviation>0]", "info:")
+        fmt, width, height, signature, varied = pixels.split()
+        require(fmt == "PNG" and varied == "1" and re.fullmatch("[0-9a-f]{64}", signature),
+                "Expected a nonuniform PNG")
+        w, h = int(width), int(height)
+        expected = (2328, 2250) if cropped else (3104, 3000)
+        require((w, h) == expected, f"Expected {expected[0]}x{expected[1]} PNG, got {w}x{h}")
+        return dict(sha256=digest, bytes=local.stat().st_size, width=w, height=h, pixelSignature=signature)
+
+
+class Blocked(ValueError):
+    pass
+
+
+def observe(report, step, instruction):
+    report["phase"] = step
+    print(instruction, flush=True)
+    while True:
+        answer = input("Result [pass/fail/blocked] > ").strip().upper()
+        if answer in ("PASS", "FAIL", "BLOCKED"):
+            report["observations"][step] = answer
+            return answer
+
+
+def exercise_ui(adb, folder, report):
+    def check(step, instruction):
+        result = observe(report, step, instruction)
+        if result == "BLOCKED":
+            raise Blocked(f"{step} blocked")
+        require(result == "PASS", f"{step} failed")
+
+    def export(name):
+        filename = name + ".png"
+        check(name, f"Export PNG as {filename} in {folder}. Keep both maximum dimensions at 0 "
+                    "and the other settings unchanged. Wait for Export complete.")
+        report["exports"][name] = inspect_png(adb, folder + "/" + filename, name == "cropped")
+
+    report["phase"] = "launch"
+    launch = adb("shell", "am", "start", "-W", "-n", APP + "/" + NAMESPACE + ".MainActivity")
+    require("Status: ok" in launch, "Activity did not start")
+    check("picker", f"Use Open photo and the system picker to open {folder}/GPBK7066.GPR. Wait for the preview.")
+    export("baseline")
+    check("exposure", "Enable exposure if needed. Increase exposure by 1 EV and check the preview.")
+    check("whiteBalance", "Change white balance to 5000 K (5500 if already 5000). Apply and check the preview.")
+    check("agx", "Enable AgX. Set saturation to 0.8 and check the preview.")
+    check("rotation", "Rotate to landscape and back. Verify the edits and Undo remain available.")
+    check("background", "Press Home and return via Recents. Check the same photo and edits.")
+    check("recreation", "Change the app language and restore it. Verify the recreated editor retains the edits.")
+    check("crop", "Enable crop. Set left/top to 0.125 and right/bottom to 0.875. Apply and verify the crop.")
+    check("undo", "Undo the crop. Check full framing with the previous color and exposure edits.")
+    export("edited")
+    exports = report["exports"]
+    require(exports["edited"]["pixelSignature"] != exports["baseline"]["pixelSignature"],
+            "Full-resolution pixels did not change after editing")
+    check("redo", "Redo the crop and check the framing.")
+    export("cropped")
+    check("reopen", "Use Open photo to reopen edited.png. Verify full framing and the edited appearance.")
+    check("replacement", "Open cropped.png and then the GPR. Check for the correct image and fresh history each time.")
+    observe(report, "share", "From the file manager, share GPBK7066.GPR with this editor. Check the RAW preview.")
+    observe(report, "extensionless", "Share the extensionless copy named Fusion. Check the same RAW preview opens.")
+    observe(report, "corrupt", "Open broken.GPR. Check for a visible error and recovery by opening GPBK7066.GPR.")
+    observe(report, "cancel", f"Open the GPR, edit exposure, export to {folder}/cancel.png and tap Cancel while "
+            "exporting. Check the edit and Undo survive and no partial output remains. "
+            "If the export finishes first, enter blocked.")
+    observe(report, "close", "Close the editor task from Recents. Relaunch and verify a new photo opens.")
+    observe(report, "permissionLoss", "Use a test provider with revoked access. Verify a visible error and retry.")
+    observe(report, "lowStorage", "Use a quota-limited test provider. Verify a failed export preserves edits and files.")
+    observe(report, "noCrash", "Confirm the app did not crash during this run.")
+    observe(report, "noAnr", "Confirm Android did not report that the app stopped responding.")
+    observe(report, "noNativeException", "Confirm no unexpected native exception occurred during this run.")
+
+
+def finish_ui(adb, folder, start, report):
+    report["sourceSha256After"] = device_hash(adb, folder + "/GPBK7066.GPR")
+    report["extensionlessSha256After"] = device_hash(adb, folder + "/Fusion")
+    events = adb("shell", "logcat", "-d", "-b", "events", "-v", "tag", "-T", f"{start}.000",
+                 "-s", "am_crash:I", "am_anr:I")
+    # both event types start with user, pid and process. Later fields can mention other apps or tags
+    counts = report["eventCounts"] = {"am_crash": 0, "am_anr": 0}
+    for line in events.splitlines():
+        event = re.search(r"\b(am_crash|am_anr)\s*:\s*\[\s*-?\d+,\s*\d+,\s*([^,\]]+)", line)
+        if event and event[2].strip().partition(":")[0] == APP:
+            counts[event[1]] += 1
+    require(report["sourceSha256After"] == report["extensionlessSha256After"] == GPR, "Source changed")
+    for name, item in report["exports"].items():
+        item["finalSha256"] = device_hash(adb, f"{folder}/{name}.png")
+        require(item["finalSha256"] == item["sha256"], f"{name}.png changed")
+    if report["observations"].get("cancel") == "PASS":
+        require(adb("shell", f"test -s {folder}/cancel.png && echo nonempty || echo empty") == "empty",
+                "canceled export left a nonempty output")
+    require(installed_hash(adb) == report["apkSha256"], "Installed APK changed during the run")
+    require(not any(report["eventCounts"].values()), "Android recorded an app crash or ANR")
+
+
+def run_physical_ui(args, report):
+    require(sha256(args.gpr) == GPR, "Expected the pinned GoPro Fusion GPBK7066.GPR")
+    report.update(phase="device", fixtureSha256=GPR, observations={}, exports={})
+    if not args.serial:
+        args.serial = command("adb", "-d", "get-serialno")
+
+    def adb(*parts):
+        return command("adb", "-s", args.serial, *parts)
+
+    require(adb("shell", "getprop", "sys.boot_completed") == "1", "Android has not completed boot")
+    device = report["device"] = device_info(adb, None)
+    require_arm64(device)
+    require(not device["emulator"] and not args.serial.startswith("emulator-")
+            and adb("shell", "getprop", "ro.hardware") not in ("ranchu", "goldfish", "cuttlefish"),
+            "Physical ARM64 phone required")
+    report["installedApkSha256"] = installed_hash(adb)
+    require(report["installedApkSha256"] == report["apkSha256"], "Installed APK differs from release")
+    require(shutil.which("magick") or shutil.which("convert"), "Install ImageMagick to decode PNG exports")
+    if observe(report, "physicalPhone", f"Confirm {device['model']} is a physical test phone. "
+               "Use a disposable profile with no pending edits.") != "PASS":
+        raise Blocked("Physical phone not confirmed")
+
+    report["phase"] = "prepare"
+    folder = "/sdcard/Download/dt-" + uuid.uuid4().hex[:12]
+    report["testFolder"] = folder
+    source = folder + "/GPBK7066.GPR"
+    adb("shell", "mkdir", folder)
+    adb("push", args.gpr, source)
+    report["sourceSha256Before"] = device_hash(adb, source)
+    require(report["sourceSha256Before"] == GPR, "Device GPR hash mismatch after transfer")
+    adb("shell", "cp", source, folder + "/Fusion")
+    require(device_hash(adb, folder + "/Fusion") == GPR, "Extensionless copy differs")
+    adb("shell", f"head -c 12 {source} > {folder}/broken.GPR")
+    start = int(adb("shell", "date", "+%s"))
+    try:
+        exercise_ui(adb, folder, report)
+        report["phase"] = "integrity"
+    finally:
+        finish_ui(adb, folder, start, report)
+    report["phase"] = "observations"
+    require("FAIL" not in report["observations"].values(), "Failed UI checks")
+    if "BLOCKED" in report["observations"].values():
+        raise Blocked("Incomplete UI checks")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("stage", "native-build", "apk", "test-apk", "report"):
-        parser.add_argument("--" + name, type=Path, required=True)
+        parser.add_argument("--" + name, type=Path, required=name in ("apk", "report"))
+    parser.add_argument("--ui-release", nargs=2, metavar=("COMMIT", "APK_SHA256"),
+                        help="guide a physical test of the installed dev release with --gpr (default: one USB phone)")
     parser.add_argument("--serial")
     parser.add_argument("--gpr", type=Path)
     parser.add_argument("--emulator-mode")
@@ -266,26 +461,56 @@ def main():
     args = parser.parse_args()
     if args.report.exists() or args.report.is_symlink():
         parser.error("Choose a new report path")
-    if bool(args.serial) != bool(args.gpr):
+    if args.ui_release:
+        if not args.gpr or args.native_build or args.test_apk or args.emulator_mode:
+            parser.error("--ui-release requires --gpr and cannot use --native-build, a test APK or emulator")
+    elif not all((args.stage, args.native_build, args.test_apk)):
+        parser.error("devDebug requires --stage, --native-build and --test-apk")
+    elif bool(args.serial) != bool(args.gpr):
         parser.error("Provide --serial and --gpr together to run the device tests")
     if (args.emulator_mode and not args.serial) or args.boot_timeout <= 0:
         parser.error("Emulator mode requires a serial and boot timeout must be positive")
     report = {"phase": "package", "package": "FAIL", "androidExecution": "NOT RUN"}
     try:
-        report.update(audit(args))
+        if args.ui_release:
+            report.update(audit_release(args.apk, *args.ui_release))
+            if args.stage:
+                report["stageVerification"] = "FAIL"
+                report["runtime"] = verify_runtime(args)
+                require(report["runtime"]["apkSha256"] == report["apkSha256"], "Release changed during verification")
+                report["stageVerification"] = "PASS"
+            else:
+                report["stageVerification"] = "NOT RUN locally - check the matching development release job"
+        else:
+            report.update(audit(args))
         report["package"] = "PASS"
-        if args.serial:
+        if args.ui_release:
+            run_physical_ui(args, report)
+            report["androidExecution"] = "PASS"
+        elif args.serial:
             run_device(args, report)
             report["androidExecution"] = "PASS"
         report["phase"] = "complete"
         return 0
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        if report["phase"] in ("boot", "device"):
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired, zipfile.BadZipFile,
+            EOFError, KeyboardInterrupt) as error:
+        interrupted = isinstance(error, (EOFError, KeyboardInterrupt))
+        if interrupted and "FAIL" in report.get("observations", {}).values():
+            report["androidExecution"] = "FAIL"
+        elif report["phase"] in ("boot", "device") or isinstance(error, Blocked) or interrupted:
             report["androidExecution"] = "BLOCKED — Android execution"
         elif report["phase"] != "package":
             report["androidExecution"] = "FAIL"
-        report["error"] = str(error).replace(args.serial, "SERIAL") if args.serial else str(error)
-        print(error, file=sys.stderr)
+        message = str(error).strip() or type(error).__name__
+        if args.serial:
+            message = message.replace(args.serial, "SERIAL")
+        print(message, file=sys.stderr)
+        # tool diagnostics can contain private paths and Android event data
+        if args.ui_release and (isinstance(error, (OSError, subprocess.TimeoutExpired)) or " failed:" in message):
+            report["error"] = ("adb: no devices found" if message == "adb failed: error: no devices found"
+                               else f"{report['phase']} failed ({type(error).__name__})")
+        else:
+            report["error"] = message
         return 1
     finally:
         with args.report.open("x", encoding="utf-8") as output:
