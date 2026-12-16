@@ -24,6 +24,11 @@ NAMESPACE = "org.example.darktableandroid"
 APP = NAMESPACE + ".dev"
 RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
 GPR = "c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247"
+BENCHMARK_FIXTURES = {
+    "gpr": (3104, 3000, GPR),
+    "dng": (4000, 3000, "d97c8abefea87ed522f9d5d723632685daf1708e5722ae92facbeab4f2032a51"),
+    "raf": (6240, 4160, "53c4f64a9bb9d25eec1919721f5b4d8dfd9c7d7d3fe7b726a31888f74b209cd9"),
+}
 
 
 def require(condition, message):
@@ -487,21 +492,28 @@ def benchmark_sample(output, run_id, diagnostics, report):
     validate(isinstance(result, dict) and result.get("runId") == run_id
              and result.get("diagnostics") is diagnostics and result.get("sourceSha256") == report["fixtureSha256"],
              "Unexpected benchmark result")
-    for key in ("width", "height", "previewWidth", "previewHeight"):
-        validate(type(result.get(key)) is int and result[key] > 0, "Invalid image dimensions")
+    validate(all(type(result.get(key)) is int for key in ("width", "height"))
+             and [result["width"], result["height"]] == report["fullSize"], "Wrong full-size export dimensions")
+    check_workload(result, report)
+    identity = {k: result[k] for k in ("previewWidth", "previewHeight", "baseline", "edited", "modules", "exposure")}
+    validate(report.setdefault("workload", identity) == identity,
+             "Preview, modules or exposure changed between trials")
+    return check_metrics(result.get("metrics"), diagnostics)
+
+
+def check_workload(result, report):
     limit = min(report["previewLimit"], max(report["fullSize"]))
-    validate([result["width"], result["height"]] == report["fullSize"]
+    validate(all(type(result.get(key)) is int and result[key] > 0 for key in ("previewWidth", "previewHeight"))
              and limit - 1 <= max(result["previewWidth"], result["previewHeight"]) <= limit,
-             "Wrong full-size export or preview dimensions")
+             "Wrong preview dimensions")
     for key in ("baseline", "edited", "modules"):
         validate(isinstance(result.get(key), str) and re.fullmatch("[a-f0-9]{64}", result[key]),
                  "Invalid benchmark digest")
     validate(result["baseline"] != result["edited"] and type(result.get("exposure")) in (int, float)
              and -18 <= result["exposure"] <= 17, "Invalid exposure edit")
-    identity = {k: result[k] for k in ("previewWidth", "previewHeight", "baseline", "edited", "modules", "exposure")}
-    validate(report.setdefault("workload", identity) == identity,
-             "Preview, modules or exposure changed between trials")
-    metrics = result.get("metrics")
+
+
+def check_metrics(metrics, diagnostics):
     keys = TIMINGS + (RESOURCES if diagnostics else ())
     validate(isinstance(metrics, dict) and set(metrics) == set(keys), "Incomplete or unexpected metrics")
     for key in keys:
@@ -564,9 +576,7 @@ def summarize(trials, diagnostics):
     return summary
 
 
-def run_benchmark(args, report):
-    report["phase"] = "benchmark-input"
-    raw, width, height, digest = args.benchmark
+def benchmark_input(raw, width, height, digest):
     source = Path(raw)
     extension = source.suffix[1:].lower()
     formats = ("gpr", "dng", "cr2", "cr3", "arw", "nef", "raf", "rw2", "orf", "pef")
@@ -574,30 +584,83 @@ def run_benchmark(args, report):
              and sha256(source) == digest, "Check the RAW file and hash")
     width, height = int(width), int(height)
     validate(0 < width < 2**31 and 0 < height < 2**31, "Invalid full-size dimensions")
+    return source, dict(fixtureSha256=digest, format=extension, fullSize=[width, height],
+                        pixels=width * height, previewLimit=2048, trials=[])
+
+
+def phone_transport(serial):
+    # stop on disconnect instead of silently switching to a new transport
+    devices = command("adb", "devices", "-l")
+    matches = re.findall(rf"^{re.escape(serial)}[ \t]+device[ \t]+.*?\btransport_id:(\d+)\b", devices, re.M)
+    if len(matches) != 1:
+        raise Blocked("Expected one connected, authorized phone with the selected serial")
+    return matches[0]
+
+
+def verify_installed_pair(adb, report):
+    validate(installed_hash(adb) == report["runtime"]["apkSha256"]
+             and installed_hash(adb, APP + ".test") == report["testApkSha256"], "Installed APK pair changed")
+
+
+def run_benchmark(args, report, output=None):
+    report["phase"] = "benchmark-input"
+    if args.benchmark:
+        source, case = benchmark_input(*args.benchmark)
+        report.update(case)
+        inputs = [(source, report)]
+    else:
+        inputs = []
+        for path, (extension, expected) in zip(args.benchmark_suite, BENCHMARK_FIXTURES.items()):
+            report["activeFixture"] = extension
+            validate(path.suffix.lower() == "." + extension, "Expected Fusion GPR, HERO7 DNG and X-Trans IV RAF")
+            inputs.append(benchmark_input(path, *expected))
+        del report["activeFixture"]
+        report["benchmarks"] = {case["format"]: case for _, case in inputs}
     cache = (args.native_build / "CMakeCache.txt").read_text().splitlines()
     validate("USE_OPENCL:BOOL=OFF" in cache and "CMAKE_BUILD_TYPE:STRING=Release" in cache,
              "Use the Release CPU engine with OpenCL disabled")
-    report.update(fixtureSha256=digest, format=extension, fullSize=[width, height],
-                  pixels=width * height, backend="CPU", openCL=False, previewLimit=2048,
+    report.update(backend="CPU", openCL=False,
                   edit="exposure +1 EV", export="PNG full size, quality 95", iterations=args.iterations,
-                  batteryRangeDeciC=args.battery_range, diagnostics=args.diagnostics, trials=[])
-
-    def adb(*parts, **kwargs):
-        return command("adb", "-s", args.serial, *parts, **kwargs)
+                  batteryRangeDeciC=args.battery_range, diagnostics=args.diagnostics)
 
     report["phase"] = "device"
-    require_phone(adb, args.serial, report)
+    selector = ("-s", args.serial) if args.benchmark else ("-t", phone_transport(args.serial))
+
+    def adb(*parts, **kwargs):
+        return command("adb", *selector, *parts, **kwargs)
+
+    if not args.benchmark:
+        validate(adb("get-serialno") == args.serial, "ADB transport changed before installation")
+    phone = require_phone(adb, args.serial, report)
     battery(adb, report)
     report["phase"] = "install"
     for apk in (args.apk, args.test_apk):
         validate("Success" in adb("install", "-r", "-t", apk, timeout=600), "Benchmark APK installation failed")
 
-    def verify_pair():
-        validate(installed_hash(adb) == report["runtime"]["apkSha256"]
-                 and installed_hash(adb, APP + ".test") == report["testApkSha256"], "Installed APK pair changed")
+    for index, (source, case) in enumerate(inputs):
+        if not args.benchmark:
+            report["activeFixture"] = case["format"]
+            report["phase"] = "device"
+            if index and sys.stdin and sys.stdin.isatty():
+                input("Let the phone cool to the starting conditions, then press Enter to continue. ")
+            print(f"Benchmarking {case['format'].upper()}", flush=True)
+            validate(adb("get-serialno") == args.serial and require_phone(adb, args.serial, {}) == phone,
+                     "Device changed between fixtures")
+            battery(adb, report)
+        report["phase"] = "integrity"
+        verify_installed_pair(adb, report)
+        measure_fixture(adb, source, case, report)
+        case["summary"] = summarize(case["trials"], args.diagnostics)
+        if output and index + 1 < len(inputs):
+            report.update(phase="between-fixtures", androidExecution="IN PROGRESS")
+            del report["activeFixture"]
+            write_report(output, report)
+    report.pop("activeFixture", None)
 
-    verify_pair()
-    name = uuid.uuid4().hex + "." + extension
+
+def measure_fixture(adb, source, case, report):
+    digest = case["fixtureSha256"]
+    name = uuid.uuid4().hex + "." + case["format"]
     fixture = "files/engine-benchmark/" + name
 
     def sample(diagnostics):
@@ -606,7 +669,7 @@ def run_benchmark(args, report):
                      "-e", "runId", run_id, "-e", "benchmarkInput", name, "-e", "expectedSha256", digest,
                      "-e", "diagnostics", str(diagnostics).lower(), "-e", "timeout_msec", "1800000", RUNNER,
                      timeout=1860)
-        return benchmark_sample(output, run_id, diagnostics, report)
+        return benchmark_sample(output, run_id, diagnostics, case)
 
     report["phase"] = "copy-fixture"
     start = None
@@ -615,8 +678,8 @@ def run_benchmark(args, report):
         nonlocal start
         # overlap the boundary so a slow logcat call never leaves an unobserved gap
         boundary = int(adb("shell", "date", "+%s"))
-        report["eventCounts"] = app_events(adb, start)
-        validate(not any(report["eventCounts"].values()), "Android recorded an app crash or ANR")
+        case["eventCounts"] = app_events(adb, start)
+        validate(not any(case["eventCounts"].values()), "Android recorded an app crash or ANR")
         start = boundary
 
     try:
@@ -625,16 +688,16 @@ def run_benchmark(args, report):
         start = int(adb("shell", "date", "+%s"))
         sample(False)  # extract runtime data and populate the source cache before cold process starts
         check_events()
-        for index in range(args.iterations):
-            print(f"Trial {index + 1}/{args.iterations}", flush=True)
+        for index in range(report["iterations"]):
+            print(f"Trial {index + 1}/{report['iterations']}", flush=True)
             report["phase"] = "startup"
             trial = {"batteryDeciC": [battery(adb, report)]}
-            report["trials"].append(trial)
+            case["trials"].append(trial)
             trial["coldMs"] = startup(adb, True)
             pid = adb("shell", "pidof", APP)
             trial["warmMs"] = startup(adb, False)
             validate(pid.isdecimal() and pid == adb("shell", "pidof", APP), "Warm start changed process")
-            modes = [False, True] if args.diagnostics else [False]
+            modes = [False, True] if report["diagnostics"] else [False]
             for enabled in reversed(modes) if index % 2 else modes:
                 report["phase"] = mode = "diagnostics" if enabled else "control"
                 trial["batteryDeciC"].append(battery(adb, report))
@@ -642,56 +705,158 @@ def run_benchmark(args, report):
             trial["batteryDeciC"].append(battery(adb, report))
             check_events()
         report["phase"] = "integrity"
-        verify_pair()
+        verify_installed_pair(adb, report)
         after = adb("shell", "run-as", APP, "sha256sum", fixture)
         validate(sha256(source) == digest and after.split()[:1] == [digest], "Benchmark source changed")
     finally:
         try:
-            if start is not None and not any(report.get("eventCounts", {}).values()):
+            if start is not None and not any(case.get("eventCounts", {}).values()):
                 check_events()
         finally:
             adb("shell", "run-as", APP, "rm", "-f", fixture)
-    report["summary"] = summarize(report["trials"], args.diagnostics)
+
+
+def checked_suite(path):
+    data = json.loads(path.read_bytes())
+    validate(data["package"] == data["androidExecution"] == "PASS" and data["phase"] == "complete"
+             and "error" not in data and "activeFixture" not in data, "Incomplete benchmark suite")
+    device = data["device"]
+    require_arm64(device)
+    validate(device["emulator"] is False and type(device["api"]) is int and isinstance(device["model"], str)
+             and device["model"] and type(device["pageSize"]) is int and device["pageSize"] > 0,
+             "Missing physical phone details")
+    validate(data["variant"] == "devDebug" and data["backend"] == "CPU" and data["openCL"] is False
+             and data["diagnostics"] is True and data["edit"] == "exposure +1 EV"
+             and data["export"] == "PNG full size, quality 95", "Unexpected benchmark settings")
+    validate(all(re.fullmatch("[0-9a-f]{40}", data[key]) for key in ("upstream", "sourceCommit")),
+             "Missing source or upstream revision")
+    for digest in (data["runtime"]["apkSha256"], data["testApkSha256"], data["stageManifestSha256"]):
+        validate(re.fullmatch("[0-9a-f]{64}", digest), "Missing build digest")
+    count = data["iterations"]
+    low, high = data["batteryRangeDeciC"]
+    validate(type(count) is int and 20 <= count <= 100 and type(low) is int and type(high) is int and low <= high
+             and "outsideRangeDeciC" not in data, "Invalid trial count or temperature range")
+    validate({"AC powered", "USB powered", "Wireless powered"} <= data["power"].keys()
+             and all(type(v) is bool for v in data["power"].values()), "Missing power state")
+    validate(data["benchmarks"].keys() == BENCHMARK_FIXTURES.keys(), "Expected all three B1 fixtures")
+    for name, (width, height, digest) in BENCHMARK_FIXTURES.items():
+        case = data["benchmarks"][name]
+        validate(case["format"] == name and case["fixtureSha256"] == digest and case["previewLimit"] == 2048
+                 and case["fullSize"] == [width, height] and case["pixels"] == width * height, "Wrong B1 input")
+        check_workload(case["workload"], case)
+        validate(case["eventCounts"] == {"am_crash": 0, "am_anr": 0}
+                 and isinstance(case["trials"], list) and len(case["trials"]) == count,
+                 "Missing trials or Android reported a crash or ANR")
+        for trial in case["trials"]:
+            validate(all(type(trial[k]) is int and trial[k] > 0 for k in ("coldMs", "warmMs"))
+                     and len(trial["batteryDeciC"]) == 4
+                     and all(type(t) is int and low <= t <= high for t in trial["batteryDeciC"]),
+                     "Invalid launch times or battery readings")
+            check_metrics(trial["control"], False)
+            check_metrics(trial["diagnostics"], True)
+        computed = summarize(case["trials"], True)
+        validate(computed == case["summary"], "Summary differs from recorded trials")
+        case["summary"] = computed
+    return data
+
+
+def compare_benchmarks(before, after):
+    for key in ("device", "upstream", "iterations", "power", "batteryRangeDeciC"):
+        validate(before[key] == after[key], f"Different {key} between suites")
+    delta = {}
+    for name in BENCHMARK_FIXTURES:
+        base, candidate = (run["benchmarks"][name] for run in (before, after))
+        validate(base["workload"] == candidate["workload"], f"Different {name} preview pixels, modules or exposure")
+        delta[name] = {}
+        for group in ("startup", "control", "diagnostics", "pairedOverhead"):
+            old, new = base["summary"][group], candidate["summary"][group]
+            delta[name][group] = {key: {p: new[key][p] - old[key][p] for p in ("p50", "p95")} for key in old}
+
+    def build(run):
+        return dict(sourceCommit=run["sourceCommit"], apkSha256=run["runtime"]["apkSha256"],
+                    testApkSha256=run["testApkSha256"],
+                    stageManifestSha256=run["stageManifestSha256"])
+
+    return dict(before=build(before), after=build(after), trialsPerMode=before["iterations"], afterMinusBefore=delta)
+
+
+def write_report(output, report):
+    output.seek(0)
+    output.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    output.truncate()
+    output.flush()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("stage", "native-build", "apk", "test-apk", "report"):
-        parser.add_argument("--" + name, type=Path, required=name in ("apk", "report"))
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--apk", type=Path)
+    action.add_argument("--compare-benchmarks", nargs=2, type=Path, metavar=("BEFORE", "AFTER"),
+                        help="compare two complete three-fixture suite reports offline")
+    for name in ("stage", "native-build", "test-apk", "report"):
+        parser.add_argument("--" + name, type=Path, required=name == "report")
     parser.add_argument("--ui-release", nargs=2, metavar=("COMMIT", "APK_SHA256"),
                         help="guide a physical test of the installed dev release with --gpr (default: one USB phone)")
-    parser.add_argument("--benchmark", nargs=4, metavar=("RAW", "WIDTH", "HEIGHT", "SHA256"),
-                        help="benchmark one fixture on a dedicated physical phone using the audited devDebug pair")
+    benchmarks = parser.add_mutually_exclusive_group()
+    benchmarks.add_argument("--benchmark", nargs=4, metavar=("RAW", "WIDTH", "HEIGHT", "SHA256"),
+                            help="benchmark one fixture on a dedicated physical phone using the audited devDebug pair")
+    benchmarks.add_argument("--benchmark-suite", nargs=3, type=Path, metavar=("GPR", "DNG", "RAF"),
+                            help="measure all three pinned B1 fixtures on one phone with paired diagnostics")
     parser.add_argument("--battery-range", type=int, nargs=2, metavar=("MIN", "MAX"), help="battery tenths of a degree C")
     parser.add_argument("--iterations", type=int, help="benchmark trials per group (20-100, default 20)")
     parser.add_argument("--diagnostics", action="store_true", help="pair each trial with a memory-sampled run")
     parser.add_argument("--serial")
     parser.add_argument("--gpr", type=Path)
     parser.add_argument("--emulator-mode")
-    parser.add_argument("--boot-timeout", type=int, default=300)
+    parser.add_argument("--boot-timeout", type=int)
     args = parser.parse_args()
     if args.report.exists() or args.report.is_symlink():
         parser.error("Choose a new report path")
-    if args.benchmark:
+    benchmarking = bool(args.benchmark or args.benchmark_suite)
+    if args.compare_benchmarks:
+        if any((args.stage, args.native_build, args.test_apk, args.ui_release, benchmarking, args.battery_range,
+                args.iterations is not None, args.diagnostics, args.serial, args.gpr, args.emulator_mode,
+                args.boot_timeout is not None)):
+            parser.error("Offline comparison only needs --compare-benchmarks and --report")
+        try:
+            comparison = compare_benchmarks(*(checked_suite(path) for path in args.compare_benchmarks))
+        except InvalidMeasurement as error:
+            parser.error(str(error))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            parser.error("Unreadable or malformed benchmark suite")
+        with args.report.open("x", encoding="utf-8") as output:
+            write_report(output, comparison)
+        return 0
+    if args.boot_timeout is None:
+        args.boot_timeout = 300
+    if benchmarking:
         if args.ui_release or args.gpr or args.emulator_mode or not args.serial:
-            parser.error("--benchmark requires --serial and cannot use --ui-release, --gpr or an emulator")
+            parser.error("Benchmarks require --serial and cannot use --ui-release, --gpr or an emulator")
         if not args.battery_range or args.battery_range[0] > args.battery_range[1]:
-            parser.error("--benchmark requires an ordered --battery-range MIN MAX")
+            parser.error("Benchmarks require an ordered --battery-range MIN MAX")
+        if args.benchmark_suite:
+            args.diagnostics = True
         if args.iterations is None:
             args.iterations = 20
         if not 20 <= args.iterations <= 100:
             parser.error("--iterations must be between 20 and 100")
     elif args.iterations is not None or args.battery_range or args.diagnostics:
-        parser.error("Benchmark options require --benchmark")
+        parser.error("Benchmark options require --benchmark or --benchmark-suite")
     if args.ui_release:
         if not args.gpr or args.native_build or args.test_apk or args.emulator_mode:
             parser.error("--ui-release requires --gpr and cannot use --native-build, a test APK or emulator")
     elif not all((args.stage, args.native_build, args.test_apk)):
         parser.error("devDebug requires --stage, --native-build and --test-apk")
-    elif not args.benchmark and bool(args.serial) != bool(args.gpr):
+    elif not benchmarking and bool(args.serial) != bool(args.gpr):
         parser.error("Provide --serial and --gpr together to run the device tests")
     if (args.emulator_mode and not args.serial) or args.boot_timeout <= 0:
         parser.error("Emulator mode requires a serial and boot timeout must be positive")
+    # reserve the destination before installing anything or starting a long measurement
+    with args.report.open("x", encoding="utf-8") as output:
+        return run_checks(args, output, benchmarking)
+
+
+def run_checks(args, output, benchmarking):
     report = {"phase": "package", "package": "FAIL", "androidExecution": "NOT RUN"}
     try:
         if args.ui_release:
@@ -709,8 +874,8 @@ def main():
         if args.ui_release:
             run_physical_ui(args, report)
             report["androidExecution"] = "PASS"
-        elif args.benchmark:
-            run_benchmark(args, report)
+        elif benchmarking:
+            run_benchmark(args, report, output)
             report["androidExecution"] = "PASS"
         elif args.serial:
             run_device(args, report)
@@ -729,7 +894,7 @@ def main():
         message = str(error).strip() or type(error).__name__
         if args.serial:
             message = message.replace(args.serial, "SERIAL")
-        if args.benchmark and not isinstance(error, (InvalidMeasurement, Blocked)):
+        if benchmarking and not isinstance(error, (InvalidMeasurement, Blocked)):
             # runner failures and malformed responses can include file names, serials and logs
             message = f"{report['phase']} failed ({type(error).__name__})"
         print(message, file=sys.stderr)
@@ -741,8 +906,7 @@ def main():
             report["error"] = message
         return 1
     finally:
-        with args.report.open("x", encoding="utf-8") as output:
-            output.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+        write_report(output, report)
 
 
 if __name__ == "__main__":
