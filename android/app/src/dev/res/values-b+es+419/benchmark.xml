@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="b1_title">Prueba de rendimiento RAW</string>
+    <string name="b1_start">Iniciar prueba rápida</string>
+    <string name="b1_again">Nueva prueba rápida</string>
+    <string name="b1_save">Guardar b1.json</string>
+    <string name="b1_scope">La prueba rápida procesa GPR, DNG y RAF una vez y mide la memoria. Abre cada muestra, ajusta la exposición, deshace y rehace el cambio y exporta un PNG de tamaño completo. La prueba completa repite 20 pares por muestra y puede calentar el teléfono.</string>
+    <string name="b1_conditions">La primera prueba descarga un RAF de 31 MB de GitHub. No se suben fotos ni resultados. Deja enfriar el teléfono. Mantén esta pantalla abierta y la misma fuente de alimentación. Guarda el informe antes de repetir la prueba.</string>
+    <string name="b1_limits">Una prueba nueva reemplaza el informe anterior. Reanudar conserva las mediciones de esta versión. Los tiempos de inicio y los registros completos de fallos requieren herramientas externas.</string>
+    <string name="b1_prepare">Preparando %1$s…</string>
+    <string name="b1_measuring">%1$s · %2$d de %3$d pares completos</string>
+    <string name="b1_running">Mantén esta pantalla abierta. Cada par incluye una prueba con muestreo de memoria y otra sin él.</string>
+    <string name="b1_complete">Prueba en el teléfono completada</string>
+    <string name="b1_partial">%1$s · %2$d de %3$d pares registrados</string>
+    <string name="b1_cancelled">Prueba detenida. Puedes guardar el informe incompleto.</string>
+    <string name="b1_interrupted">Se interrumpió la prueba anterior. Puedes guardar el informe recuperado.</string>
+    <string name="b1_power">Cambió la alimentación. Mantén el teléfono conectado o desconectado durante toda la prueba.</string>
+    <string name="b1_heat">Android detectó calor y la prueba se detuvo. Deja enfriar el teléfono antes de continuar.</string>
+    <string name="b1_raf_error">No se pudo descargar o verificar el RAF. Revisa la conexión y el espacio disponible e inténtalo de nuevo.</string>
+    <string name="b1_storage_error">Revisa el espacio disponible. Es posible que los resultados solo estén disponibles en esta pantalla.</string>
+    <string name="b1_error">Prueba incompleta. Guarda el informe para ver qué paso falló.</string>
+    <string name="b1_saved">Informe guardado.</string>
+    <string name="b1_save_error">No se pudo guardar el informe. Prueba otra ubicación.</string>
+    <string name="b1_result">%1$s · %2$d pares</string>
+    <string name="b1_times">Tiempo (ms)</string>
+    <string name="b1_preview">Vista previa</string>
+    <string name="b1_exposure">Exposición +1 EV</string>
+    <string name="b1_export">Exportar PNG</string>
+    <string name="b1_pss">PSS máx. (MiB)</string>
+    <string name="b1_full">Nueva prueba completa · 123 exportaciones</string>
+    <string name="b1_quick_running">Mantén esta pantalla abierta. Una exportación por muestra.</string>
+    <string name="b1_quick_complete">Prueba rápida completa · una medición por muestra</string>
+    <string name="b1_segmented">Prueba completa en varias sesiones</string>
+    <string name="b1_single">Una medición</string>
+    <string name="b1_workflow">Flujo completo</string>
+    <string name="b1_resume">Reanudar · %1$d / %2$d</string>
+    <string name="b1_memory">Prueba detenida para proteger la memoria. Guarda el informe y espera a que se reinicie la app antes de continuar.</string>
+    <string name="b1_incompatible">No se puede reanudar con este APK o dispositivo. Guarda el informe anterior antes de volver a empezar.</string>
+</resources>

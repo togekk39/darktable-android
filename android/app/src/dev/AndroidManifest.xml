@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
   <application>
+    <activity android:name=".BenchmarkActivity" android:exported="false" android:launchMode="singleTop"/>
     <provider android:name="androidx.core.content.FileProvider"
         android:authorities="${applicationId}.benchmark"
         android:exported="false" android:grantUriPermissions="true">
