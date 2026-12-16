@@ -9,6 +9,8 @@
   and can resume completed work on the same build. The first run downloads
   a 31 MB test image from GitHub.
 
+- Exposure changes, Undo and Redo update the preview faster on Fujifilm
+  X-Trans RAF photos using Markesteijn demosaicing.
 - Fixed two memory leaks that made the editor use more memory each time
   you closed one photo and opened another.
 - Fixed a color shift between the first scaled PNG preview and later
