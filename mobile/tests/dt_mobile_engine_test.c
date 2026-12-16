@@ -425,6 +425,11 @@ int main(int argc, char **argv)
   CHECK(dt_mobile_configure_runtime(temporary_root, module_directory, temporary_root)
         == DT_MOBILE_ERROR_IO);
   ENGINE_OK(dt_mobile_open(argv[1], &session));
+  const int preset_count = dt_wb_presets_count();
+  CHECK(preset_count > 0 && dt_wb_preset(0)->make);
+  /* An outstanding history statement prevents sqlite3_close from freeing
+   * the in-memory database when the last document closes. */
+  CHECK(sqlite3_next_stmt(dt_database_get(darktable.db), NULL) == NULL);
   // compare the very first downsample before any edits or other renders
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &after, &edited_width, &edited_height));
@@ -679,10 +684,13 @@ int main(int argc, char **argv)
   dt_mobile_free_buffer(modules); modules = NULL;
   dt_mobile_free_buffer(formats); formats = NULL;
   dt_mobile_close(session); session = NULL;
+  CHECK(dt_wb_presets_count() == 0);
   CHECK(runtime_children(temporary_root) == 0);
   /* Android closes its previous document before opening the next one. Verify
    * that dropping the last runtime user does not break the following open. */
   ENGINE_OK(dt_mobile_open(argv[1], &session));
+  CHECK(dt_wb_presets_count() == preset_count && dt_wb_preset(0)->make);
+  CHECK(sqlite3_next_stmt(dt_database_get(darktable.db), NULL) == NULL);
   /* A failed second GType registration used to leave the new signal sink NULL. */
   dt_control_signal_connect(darktable.signals, DT_SIGNAL_SELECTION_CHANGED,
                             G_CALLBACK(selection_changed), &session);
@@ -715,6 +723,7 @@ int main(int argc, char **argv)
   dt_mobile_free_buffer(before);
   before = NULL;
   dt_mobile_close(session); session = NULL;
+  CHECK(dt_wb_presets_count() == 0);
   CHECK(runtime_children(temporary_root) == 0);
   CHECK(rmdir(temporary_root) == 0);
   free(temporary_root);
