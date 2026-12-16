@@ -99,7 +99,7 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 
 ### B1 — Benchmark and diagnostics baseline
 
-> **進行中，等待 ARM64 實機數據。** [量測指令、固定樣本與回歸紀錄](../android/NATIVE_ENGINE_TESTS.md#phase-b1) 使用同一組已驗證的 devDebug 主程式與測試 APK。先前 A2 的操作結果不提供 B1 計時數據。上游維持 `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`。
+> **進行中，等待 ARM64 實機數據。** 依 [B1 指令](../android/NATIVE_ENGINE_TESTS.md#phase-b1) 準備已驗證的 devDebug 主程式與測試 APK。用[同一台手機連續量測](../android/NATIVE_ENGINE_TESTS.md#measure-one-phone) GPR、DNG、RAF，將三組結果保存於 `b1.json`。取得完整基準後才選定 B2 的最佳化項目，再以同一台手機量測候選版本並[離線比對](../android/NATIVE_ENGINE_TESTS.md#compare-two-complete-suites-offline)。先前 A2 的操作結果不提供 B1 計時數據。上游維持 `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`。
 
 - 在真實 ARM64 裝置上建立可重複的效能基準，固定 APK、樣本、預覽尺寸、處理模組、裝置溫度／供電與 CPU/OpenCL 狀態。以實際像素數記錄 GPR/DNG/RAW 樣本，涵蓋小、中、大照片。
 - 分別量測 cold/warm startup、首次 RAW preview、參數調整至更新畫面的延遲、Undo/Redo、全解析度 export、peak RSS/PSS、CPU、ANR、記憶體及 cache/disk 使用量。提供多次測試的 p50/p95（樣本數需足以支持解讀），不得使用虛擬模擬器時間作真實效能。

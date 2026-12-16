@@ -379,10 +379,11 @@ Use one dedicated, unlocked physical ARM64 phone (API 26+) and one freshly
 built pair from [A1](#build-and-verify-both-apks). Keep its shell variables
 `work`, `pair` and `DT_MOBILE_ENGINE_BUILD`. The benchmark uses the real
 Release CPU engine with OpenCL off inside `devDebug`. Rebuild the engine
-after changing mobile patches. Keep the same APK hashes, phone, OS, battery
-temperature band, power source, power mode, orientation, brightness and
-background load for all comparisons. Record room temperature and cooling
-conditions separately. Battery temperature is a proxy for device temperature.
+after changing mobile patches. Keep the same APK pair throughout each suite.
+Across builds, keep the same phone, OS, battery temperature band, power
+source, power mode, orientation, brightness and background load. Record room
+temperature and cooling conditions separately. Battery temperature is a
+proxy for device temperature.
 Do not use an emulator, simulated battery readings or fixed virtual clocks.
 
 The runner installs both APKs with `-r -t` and repeatedly stops the development
@@ -445,16 +446,30 @@ read -rp 'Physical phone serial > ' SERIAL
 adb -s "$SERIAL" shell dumpsys battery
 read -rp 'Minimum and maximum battery temperature in tenths of a degree C > ' LOW HIGH
 bench=(python3 mobile/tools/test-android-engine.py "${pair[@]}" --serial "$SERIAL"
-       --battery-range "$LOW" "$HIGH" --iterations 20 --diagnostics)
-"${bench[@]}" --benchmark "$samples/Fusion/GPBK7066.GPR" 3104 3000 \
-  c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247 --report "$work/b1-gpr.json"
-"${bench[@]}" --benchmark "$work/hero7.dng" 4000 3000 \
-  d97c8abefea87ed522f9d5d723632685daf1708e5722ae92facbeab4f2032a51 --report "$work/b1-dng.json"
-"${bench[@]}" --benchmark src/tests/integration/images/xtransIV.raf 6240 4160 \
-  53c4f64a9bb9d25eec1919721f5b4d8dfd9c7d7d3fe7b726a31888f74b209cd9 --report "$work/b1-raf.json"
+       --battery-range "$LOW" "$HIGH" --iterations 20)
+"${bench[@]}" --benchmark-suite "$samples/Fusion/GPBK7066.GPR" "$work/hero7.dng" \
+  src/tests/integration/images/xtransIV.raf --report "$work/b1.json"
 ```
 
-- The runner verifies both installed APK hashes before and after the batch.
+The suite checks all three file hashes before contacting Android. It installs
+the audited pair once and uses one ADB transport ID. Keep the phone connected.
+An interactive terminal pauses between fixtures for cooling. Unattended runs
+continue immediately. Both modes enforce the same temperature and power checks.
+The runner saves each completed fixture's trials and summary under
+`benchmarks.gpr`, `benchmarks.dng` or `benchmarks.raf` before moving to
+the next input. Use the report as a baseline only when
+`package` and `androidExecution` both say `PASS` and `phase` is `complete`.
+On failure, keep the partial report, including `activeFixture` when present,
+and repeat the suite with a new report path.
+
+For a single input, the original command still produces a standalone report.
+
+```bash
+"${bench[@]}" --diagnostics --benchmark "$samples/Fusion/GPBK7066.GPR" 3104 3000 \
+  c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247 --report "$work/b1-gpr.json"
+```
+
+- The runner verifies both installed APK hashes before and after each fixture.
   One untimed setup workflow extracts runtime assets and populates the source
   cache. The first preview of **every** session is checked, including setup.
 - `startup` uses Android's `am start -W` TotalTime in ms. Cold starts force-stop
@@ -472,7 +487,8 @@ bench=(python3 mobile/tools/test-android-engine.py "${pair[@]}" --serial "$SERIA
   updated state, in ns, with elapsed process CPU in ms. Touch dispatch, display
   scanout and external document-provider latency are outside these intervals.
   `workflow` includes the preview checks and optional resource collection.
-- Omit `--diagnostics` for controls only. With diagnostics, each trial runs both
+- The suite always pairs diagnostics with controls. For a single input, omit
+  `--diagnostics` for controls only. With diagnostics, each trial runs both
   modes, alternating their order. The test retains only a count and sampled
   maxima for PSS (KiB) and native heap allocation (bytes) at 250 ms intervals.
   Brief peaks can be missed. RSS is the process high-water mark in KiB.
@@ -489,6 +505,29 @@ bench=(python3 mobile/tools/test-android-engine.py "${pair[@]}" --serial "$SERIA
   Reports contain hashes, device model and numeric results. They omit serials,
   private filenames, image contents and raw logs. Keep fixture hashes private
   when substituting personal files.
+
+### Compare two complete suites offline
+
+After collecting a baseline and measuring a candidate on the same phone,
+run the comparison on the two suite files. Each run needs its own verified
+APK pair. Keep both source reports for the absolute values and build records.
+
+```bash
+python3 mobile/tools/test-android-engine.py --compare-benchmarks \
+  "$work/b1.json" "$work/candidate.json" --report "$work/delta.json"
+```
+
+The command recomputes the summaries and rejects incomplete or inconsistent
+trials, crash or ANR events, differences in recorded device details, upstream
+revision, trial count, power source, temperature limits, modules, exposure
+or preview pixels. Confirm the same physical unit and environmental conditions
+separately. Reports omit device serials, so two identical models can match.
+
+`afterMinusBefore` gives the candidate percentile minus the baseline percentile
+in each metric's original units. Negative time deltas mean shorter times.
+Review variability and paired overhead before choosing a bottleneck. The
+comparison sets no performance threshold and does not check full-size pixel
+parity or establish long-session stability.
 
 ### First PNG preview
 

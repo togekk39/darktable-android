@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """test report parsing with synthetic fixtures without running Android"""
+from copy import deepcopy
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -263,7 +265,7 @@ class BenchmarkReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             smoke.percentiles(data[:-1], ["ns"])
 
-    def run_phone(self, diagnostics=True, fault=None):
+    def run_phone(self, diagnostics=True, fault=None, suite=False):
         digest = "f" * 64
         calls = []
         modes = []
@@ -276,28 +278,53 @@ class BenchmarkReportTest(unittest.TestCase):
             (build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\nUSE_OPENCL:BOOL=OFF\n")
             output = build / "results.json"
             argv = ["runner", "--stage", "stage", "--native-build", directory, "--apk", "main.apk", "--test-apk",
-                    "test.apk", "--serial", "private", "--report", str(output), "--battery-range", "280", "300",
-                    "--benchmark", str(raw), "3104", "3000", source]
-            if diagnostics:
-                argv.append("--diagnostics")
+                    "test.apk", "--serial", "private", "--report", str(output), "--battery-range", "280", "300"]
+            fixtures = {}
+            if suite:
+                argv.append("--benchmark-suite")
+                for extension, (width, height, _) in smoke.BENCHMARK_FIXTURES.items():
+                    sample = raw.with_suffix("." + extension)
+                    sample.write_bytes(extension.encode())
+                    fixtures[extension] = width, height, smoke.sha256(sample)
+                    argv.append(str(sample))
+            else:
+                argv.extend(["--benchmark", str(raw), "3104", "3000", source])
+                if diagnostics:
+                    argv.append("--diagnostics")
 
-            def command(tool, selector, serial, op, *args, **kwargs):
-                nonlocal launches
-                self.assertEqual((tool, selector, serial), ("adb", "-s", "private"))
+            def command(tool, selector, serial, op=None, *args, **kwargs):
+                nonlocal launches, source
+                if suite and selector == "devices":
+                    self.assertEqual((tool, serial), ("adb", "-l"))
+                    return "other device transport_id:5\nprivate device model:phone transport_id:7"
+                selection = ("-t", "7") if suite else ("-s", "private")
+                self.assertEqual((tool, selector, serial), ("adb", *selection))
                 calls.append((op, *args))
+                if op == "get-serialno":
+                    return "other" if fault == "changed serial" and modes else "private"
                 if op == "install":
                     return "Success"
                 self.assertEqual(op, "shell")
                 if args[0] == "getprop":
+                    if fault == "changed phone" and modes and args[1] == "ro.product.model":
+                        return "other phone"
                     return {"sys.boot_completed": "1", "ro.build.version.sdk": "35", "ro.product.cpu.abi": "arm64-v8a",
                             "ro.kernel.qemu": "1" if fault == "emulator" else "0", "ro.product.model": "phone"}.get(args[1], "")
+                if suite and args[0] == "-T":
+                    if modes:
+                        partial = json.loads(output.read_text())
+                        self.assertEqual(partial["androidExecution"], "IN PROGRESS")
+                        self.assertEqual(partial["phase"], "between-fixtures")
+                        self.assertEqual(partial["benchmarks"]["gpr"]["summary"]["n"], 20)
+                    source = smoke.sha256(Path(kwargs["stdin"].name))
                 if args[0] == "run-as":
                     return source if args[2] == "sha256sum" else ""
                 if args[0] == "logcat":
                     return f"I/am_anr: [0, 1, {smoke.APP}, private]" if fault == "anr" else ""
                 if fault == "replaced" and args[0] == "sha256sum" and len(modes) > 1:
                     return "0" * 64
-                if fault == "power" and args[0] == "dumpsys" and modes:
+                if args[0] == "dumpsys" and ((fault == "power" and modes)
+                                              or (fault == "changed power" and len(modes) == 42)):
                     return self.power.replace("true", "false")
                 if args[:2] == ("am", "start"):
                     launches += 1
@@ -315,6 +342,13 @@ class BenchmarkReportTest(unittest.TestCase):
                     data = dict(runId=args[args.index("runId") + 1], diagnostics=enabled, sourceSha256=source,
                                 width=3104, height=3000, previewWidth=2048, previewHeight=1979, baseline="a" * 64,
                                 edited="b" * 64, modules="c" * 64, exposure=0.4, metrics=timing, filename="private")
+                    if suite:
+                        extension = args[args.index("benchmarkInput") + 1].split(".")[-1]
+                        width, height, expected = fixtures[extension]
+                        self.assertEqual(args[args.index("expectedSha256") + 1], expected)
+                        data.update(width=width, height=height, previewHeight=round(2048 * height / width))
+                        if fault == "lost connection" and len(modes) == 83:
+                            raise ValueError("adb failed: private disconnected")
                     if len(modes) == 2:
                         if fault == "interrupted":
                             raise KeyboardInterrupt
@@ -336,8 +370,10 @@ class BenchmarkReportTest(unittest.TestCase):
                         "sha256sum": digest, "-T": "", "date": "1234", "pidof": "1234",
                         "dumpsys": self.power}[args[0].split()[0]]
 
-            package = {"runtime": {"apkSha256": digest}, "testApkSha256": digest}
-            with patch("sys.argv", argv), patch.object(smoke, "command", side_effect=command), \
+            package = {"variant": "devDebug", "runtime": {"apkSha256": digest}, "testApkSha256": digest,
+                       "stageManifestSha256": "1" * 64, "upstream": "2" * 40, "sourceCommit": "3" * 40}
+            with patch.dict(smoke.BENCHMARK_FIXTURES, fixtures), patch("sys.argv", argv), patch("builtins.input"), \
+                    patch.object(smoke, "command", side_effect=command), \
                     patch.object(smoke, "audit", return_value=package), patch("builtins.print"):
                 status = smoke.main()
             report = json.loads(output.read_text())
@@ -346,9 +382,114 @@ class BenchmarkReportTest(unittest.TestCase):
             self.assertNotIn(directory, output.read_text())
             if fault == "emulator":
                 self.assertFalse(any(call[0] == "install" for call in calls))
+            elif suite:
+                self.assertEqual(sum(call[0] == "install" for call in calls), 2)
+                copied = sum(call[:2] == ("shell", "-T") for call in calls)
+                self.assertEqual(sum(call[:5] == ("shell", "run-as", smoke.APP, "rm", "-f") for call in calls), copied)
             else:
                 self.assertEqual(calls[-1][:5], ("shell", "run-as", smoke.APP, "rm", "-f"))
             return report, modes
+
+    def test_suite_uses_one_transport_and_pairs_each_fixture_independently(self):
+        report, modes = self.run_phone(suite=True)
+        self.assertEqual(report["androidExecution"], "PASS", report.get("error"))
+        self.assertEqual(modes, ([False] + [False, True, True, False] * 10) * 3)
+        self.assertNotIn("activeFixture", report)
+        self.assertEqual(list(report["benchmarks"]), ["gpr", "dng", "raf"])
+        for extension, case in report["benchmarks"].items():
+            self.assertEqual(case["fullSize"], list(smoke.BENCHMARK_FIXTURES[extension][:2]))
+            self.assertEqual(case["fixtureSha256"], hashlib.sha256(extension.encode()).hexdigest())
+            self.assertEqual(case["summary"]["n"], 20)
+            self.assertIn("pairedOverhead", case["summary"])
+
+    def test_suite_keeps_prior_results_but_stops_on_device_power_or_connection_change(self):
+        for fault, active in (("changed phone", "dng"), ("changed serial", "dng"),
+                              ("changed power", "dng"), ("lost connection", "raf")):
+            with self.subTest(fault=fault):
+                report, _ = self.run_phone(suite=True, fault=fault)
+                self.assertNotEqual(report["androidExecution"], "PASS")
+                self.assertEqual(report["activeFixture"], active)
+                self.assertIn("summary", report["benchmarks"]["gpr"])
+                self.assertNotIn("summary", report["benchmarks"][active])
+                self.assertNotIn("summary", report["benchmarks"]["raf"])
+
+    def test_suite_checks_every_input_before_contacting_adb(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(smoke, "command") as command:
+            samples = [Path(directory) / ("input." + ext) for ext in smoke.BENCHMARK_FIXTURES]
+            for sample in samples:
+                sample.write_bytes(b"sample")
+            fixtures = {ext: (w, h, smoke.sha256(sample)) for (ext, (w, h, _)), sample in
+                        zip(smoke.BENCHMARK_FIXTURES.items(), samples)}
+            samples[-1].write_bytes(b"truncated")
+            args = SimpleNamespace(benchmark=None, benchmark_suite=samples)
+            report = {}
+            with patch.dict(smoke.BENCHMARK_FIXTURES, fixtures), self.assertRaisesRegex(ValueError, "hash"):
+                smoke.run_benchmark(args, report)
+            self.assertEqual(report["activeFixture"], "raf")
+            command.assert_not_called()
+
+    def test_suite_rejects_missing_unauthorized_and_ambiguous_transports(self):
+        for devices in ("", "private unauthorized transport_id:1", "private device",
+                        "private device transport_id:1\nprivate device transport_id:2"):
+            with patch.object(smoke, "command", return_value=devices), self.assertRaises(smoke.Blocked):
+                smoke.phone_transport("private")
+
+    def suite_report(self):
+        report, _ = self.run_phone(suite=True)
+        for name, case in report["benchmarks"].items():
+            case["fixtureSha256"] = smoke.BENCHMARK_FIXTURES[name][2]
+        return report
+
+    def test_offline_comparison_recomputes_paired_statistics_without_a_device(self):
+        before = self.suite_report()
+        after = deepcopy(before)
+        after["runtime"]["apkSha256"] = "3" * 64
+        raf = after["benchmarks"]["raf"]
+        for trial in raf["trials"]:
+            trial["control"]["exposureNs"] -= 2
+            trial["diagnostics"]["peakRssKiB"] += 8
+        raf["summary"] = smoke.summarize(raf["trials"], True)
+        with tempfile.TemporaryDirectory() as directory, patch.object(smoke, "command") as command:
+            base, candidate, output = (Path(directory) / name for name in ("before", "after", "delta"))
+            base.write_text(json.dumps(before))
+            candidate.write_text(json.dumps(after))
+            argv = ["runner", "--compare-benchmarks", str(base), str(candidate), "--report", str(output)]
+            with patch("sys.argv", argv):
+                self.assertEqual(smoke.main(), 0)
+            command.assert_not_called()
+            delta = json.loads(output.read_text())["afterMinusBefore"]
+            self.assertEqual(delta["gpr"]["control"]["exposureNs"]["p95"], 0)
+            self.assertEqual(delta["raf"]["control"]["exposureNs"], {"p50": -2, "p95": -2})
+            self.assertEqual(delta["raf"]["diagnostics"]["peakRssKiB"]["p50"], 8)
+            self.assertEqual(delta["raf"]["pairedOverhead"]["exposureNs"]["p95"], 2)
+
+    def test_offline_comparison_rejects_partial_inconsistent_or_changed_workloads(self):
+        before = self.suite_report()
+        with tempfile.TemporaryDirectory() as directory, patch.object(smoke, "command") as command:
+            base, candidate, output = (Path(directory) / name for name in ("before", "after", "delta"))
+            base.write_text(json.dumps(before))
+            argv = ["runner", "--compare-benchmarks", str(base), str(candidate), "--report", str(output)]
+            for change in (lambda d: d.update(androidExecution="FAIL"),
+                           lambda d: d["device"].update(emulator=True),
+                           lambda d: d["device"].update(pageSize=4096),
+                           lambda d: d.update(batteryRangeDeciC=[280, 310]),
+                           lambda d: d["power"].update({"USB powered": False}),
+                           lambda d: d["benchmarks"].pop("raf"),
+                           lambda d: d["benchmarks"]["gpr"].update(fixtureSha256="b" * 64),
+                           lambda d: d["benchmarks"]["dng"]["trials"].pop(),
+                           lambda d: d["benchmarks"]["gpr"]["eventCounts"].update(am_crash=1),
+                           lambda d: d["benchmarks"]["dng"]["trials"][2].update(batteryDeciC=[305] * 4),
+                           lambda d: d["benchmarks"]["raf"]["trials"][0]["control"].update(exposureNs=True),
+                           lambda d: d["benchmarks"]["raf"]["summary"]["control"]["exportNs"].update(p95=1),
+                           lambda d: d["benchmarks"]["gpr"]["workload"].update(edited="c" * 64)):
+                after = deepcopy(before)
+                change(after)
+                candidate.write_text(json.dumps(after))
+                with self.subTest(line=change.__code__.co_firstlineno), patch("sys.argv", argv), \
+                        patch("sys.stderr"), self.assertRaises(SystemExit):
+                    smoke.main()
+                self.assertFalse(output.exists())
+            command.assert_not_called()
 
     def test_setup_excluded_and_memory_sampling_paired_or_off(self):
         for enabled in (True, False):
