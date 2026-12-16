@@ -40,7 +40,7 @@ Use the [A2 physical phone checklist](NATIVE_ENGINE_TESTS.md#phase-a2) to
 test the system picker, sharing, editing and external export with `devRelease`.
 For a [phone-only performance report](NATIVE_ENGINE_TESTS.md#test-on-the-phone),
 open the development APK with no photo selected and choose **RAW performance
-test**. For [B1 including process starts](NATIVE_ENGINE_TESTS.md#phase-b1),
+test → Start quick check**. For [B1 including process starts](NATIVE_ENGINE_TESTS.md#phase-b1),
 use the matching engine-enabled `devDebug` pair and a dedicated physical ARM64 phone.
 
 ### Android editor

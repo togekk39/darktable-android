@@ -78,9 +78,12 @@ class BenchmarkScreenTest {
         var saves = 0
         compose.setContent {
             MaterialTheme {
-                BenchmarkScreen(state, { state = BenchmarkState(running = true, fixture = "GPR") },
+                BenchmarkScreen(state, { mode ->
+                    assertEquals(BenchmarkMode.QUICK, mode)
+                    state = BenchmarkState(running = true, fixture = "GPR")
+                },
                     { state = BenchmarkState(report = JSONObject().put("phase", "cancelled")) },
-                    { saves++ }, {}) {}
+                    { saves++ }, {}, {}) {}
             }
         }
         label(R.string.b1_start).assertIsDisplayed().performClick()
@@ -89,7 +92,7 @@ class BenchmarkScreenTest {
         label(R.string.b1_cancelled).assertIsDisplayed()
         val report = JSONObject()
         runBlocking {
-            runBenchmarkSuite(report, { BatteryReading(300, 0, false) }, { sample, enabled ->
+            runBenchmarkSuite(report, { BenchmarkReading(300, 0, false) }, { sample, enabled ->
                 testMeasurement(sample, enabled)
             }) {}
         }
@@ -100,15 +103,48 @@ class BenchmarkScreenTest {
         assertEquals(1, saves)
     }
 
+    @Test fun quickCheckShowsSingleMeasurementsAndOffersResumeOnlyForPartialRuns() {
+        val report = JSONObject().put("schema", PHONE_SCHEMA).put("mode", "quick").put("apkSha256", "first")
+        val reading = BenchmarkReading(300, 0, false)
+        runBlocking {
+            runBenchmarkSuite(report, { reading }, { input, enabled -> testMeasurement(input, enabled) }) {}
+        }
+        var state by mutableStateOf(BenchmarkState(report = report.put("phase", "complete")))
+        var resumed = false
+        var selected: BenchmarkMode? = null
+        compose.setContent {
+            MaterialTheme {
+                BenchmarkScreen(state, { selected = it }, {}, {}, {}, { resumed = true }) {}
+            }
+        }
+        label(R.string.b1_quick_complete).assertIsDisplayed()
+        compose.onNodeWithText("p95").assertDoesNotExist()
+        compose.onNodeWithText("RAF").performScrollTo().assertIsDisplayed()
+        label(R.string.b1_full).performScrollTo().performClick()
+        assertEquals(BenchmarkMode.FULL, selected)
+        val partial = JSONObject(report.toString()).put("phase", "failed").put("error", "heat")
+        partial.getJSONObject("benchmarks").remove("raf")
+        compose.runOnIdle { state = BenchmarkState(report = partial) }
+        label(R.string.b1_heat).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.b1_resume, 2, 3)).performScrollTo().performClick()
+        assertTrue(resumed)
+    }
+
     @Test fun processLossRestoresAnIncompleteReportWithoutRerunning() {
         val file = File(context.noBackupFilesDir, "saved.json")
         val store = BenchmarkStore(file)
         assertNull(store.restore())
-        store.save(JSONObject().put("schema", PHONE_SCHEMA).put("phase", "running").put("activeFixture", "dng"))
-        val restored = checkNotNull(BenchmarkStore(file).restore())
+        store.save(JSONObject().put("schema", PHONE_SCHEMA).put("phase", "running").put("activeFixture", "dng")
+            .put("pid", 12).put("started", 123L))
+        val restored = checkNotNull(BenchmarkStore(file).restore { "lowMemory" })
         assertEquals("interrupted", restored.getString("phase"))
         assertEquals("INCOMPLETE", restored.getString("androidExecution"))
         assertEquals("dng", restored.getString("activeFixture"))
+        assertEquals("lowMemory", restored.getString("exitReason"))
+        assertTrue(restored.isNull("pid") && restored.isNull("started"))
+        assertEquals("lowMemory", store.restore()?.getString("exitReason"))
+        store.save(JSONObject().put("schema", LEGACY_PHONE_SCHEMA).put("phase", "failed"))
+        assertEquals("failed", store.restore()?.getString("phase"))
         store.save(JSONObject().put("schema", PHONE_SCHEMA).put("phase", "complete"))
         assertEquals("complete", store.restore()?.getString("phase"))
     }

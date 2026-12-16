@@ -1,13 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 package org.example.darktableandroid
 
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Debug
 import android.os.PowerManager
+import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
@@ -33,6 +37,7 @@ import org.json.JSONObject
 
 internal data class BenchmarkState(
     val running: Boolean = false,
+    val mode: BenchmarkMode = BenchmarkMode.QUICK,
     val stopping: Boolean = false,
     val saving: Boolean = false,
     val stage: Int = R.string.b1_prepare,
@@ -57,12 +62,15 @@ internal class BenchmarkStore(file: File) {
         }
     }
 
-    fun restore(): JSONObject? {
+    fun restore(exitReason: (JSONObject) -> String? = { null }): JSONObject? {
         if(!checkpoint.baseFile.exists()) return null
         val report = JSONObject(String(checkpoint.readFully(), Charsets.UTF_8))
-        check(report.getString("schema") == PHONE_SCHEMA)
+        check(report.getString("schema") in setOf(PHONE_SCHEMA, LEGACY_PHONE_SCHEMA))
         if(report.getString("phase") == "running") {
             report.put("phase", "interrupted").put("androidExecution", "INCOMPLETE")
+            exitReason(report)?.let { report.put("exitReason", it) }
+            report.remove("pid")
+            report.remove("started")
             save(report)
         }
         return report
@@ -82,45 +90,89 @@ internal class BenchmarkViewModel(
         require(editor.sourceCache == File(app.cacheDir, "b1/sources"))
         viewModelScope.launch(Dispatchers.IO) {
             state.value = try {
-                BenchmarkState(report = store.restore())
+                BenchmarkState(report = store.restore(::exitReason))
             } catch(_: Exception) {
                 BenchmarkState(message = R.string.b1_storage_error)
             }
         }
     }
 
+    // Only associate an OS exit record with the process that wrote a running
+    // checkpoint. No stack trace, log, PID or absolute timestamp is exported.
+    private fun exitReason(report: JSONObject): String? {
+        if(Build.VERSION.SDK_INT < 30) return null
+        val pid = report.optInt("pid")
+        val started = report.optLong("started")
+        if(pid <= 0 || started <= 0) return null
+        val exits = runCatching {
+            app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, pid, 4)
+        }.getOrNull() ?: return null
+        val exit = exits.firstOrNull {
+            it.pid == pid && it.processName == app.packageName && it.timestamp >= started
+        } ?: return null
+        return when(exit.reason) {
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "lowMemory"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "nativeCrash"
+            ApplicationExitInfo.REASON_CRASH -> "crash"
+            ApplicationExitInfo.REASON_ANR -> "anr"
+            else -> "other"
+        }
+    }
+
+    fun resume() {
+        val previous = state.value.report ?: return
+        if(previous.canResume()) start(previous.benchmarkMode(), previous)
+    }
+
     @OptIn(DelicateCoroutinesApi::class)
-    fun start() {
+    fun start(mode: BenchmarkMode, previous: JSONObject? = null) {
         if(state.value.running || state.value.saving || run?.isActive == true) return
-        state.value = BenchmarkState(running = true)
+        state.value = BenchmarkState(running = true, mode = mode, completed = previous?.completedTrials() ?: 0)
         // Even an immediate Back press must reach the final checkpoint and clear running.
         run = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
-            val report = JSONObject().put("schema", PHONE_SCHEMA).put("phase", "running")
-                .put("androidExecution", "IN PROGRESS").put("package", "NOT AUDITED")
-                .put("variant", if(BuildConfig.DEBUG) "devDebug" else "devRelease")
-                .put("process", "shared").put("diagnostics", true)
-                .put("unmeasured", JSONArray(listOf("coldStart", "warmStart", "systemCrashAndAnrEvents")))
-                .put("edit", "exposure +1 EV").put("export", "PNG full size, quality 95")
+            val report = previous?.let { JSONObject(it.toString()) }
+                ?: JSONObject().put("schema", PHONE_SCHEMA).put("package", "NOT AUDITED")
+                    .put("mode", mode.name.lowercase()).put("segment", 1)
+                    .put("variant", if(BuildConfig.DEBUG) "devDebug" else "devRelease")
+                    .put("process", "shared").put("diagnostics", true)
+                    .put("unmeasured", JSONArray(listOf("coldStart", "warmStart", "systemCrashAndAnrEvents")))
+                    .put("edit", "exposure +1 EV").put("export", "PNG full size, quality 95")
             var failure = "runtime"
             val directory = File(app.cacheDir, "b1/inputs")
+            var compatible = previous == null
             try {
                 ensureActive()
-                store.save(report)
                 withTimeout(120_000) { check(editor.runtime.first { !it.checking }.available) }
-                report.put("device", JSONObject().put("model", Build.MODEL).put("api", Build.VERSION.SDK_INT)
-                    .put("abi", Build.SUPPORTED_ABIS.first()).put("pageSize", Os.sysconf(OsConstants._SC_PAGESIZE)))
-                report.put("apkSha256", benchmarkSha256(File(app.applicationInfo.sourceDir)))
+                val device = JSONObject().put("model", Build.MODEL).put("api", Build.VERSION.SDK_INT)
+                    .put("abi", Build.SUPPORTED_ABIS.first()).put("pageSize", Os.sysconf(OsConstants._SC_PAGESIZE))
+                val hash = benchmarkSha256(File(app.applicationInfo.sourceDir))
+                if(previous != null) {
+                    if(!report.compatibleWith(hash, device)) return@launch
+                    compatible = true
+                    report.put("segment", report.getInt("segment") + 1)
+                    report.put("previousStop", JSONObject(report, arrayOf("phase", "error", "exitReason",
+                        "stopReading", "activeFixture", "activeTrial", "activeMode", "activeStep")))
+                    for(key in listOf("error", "exitReason", "stopReading")) report.remove(key)
+                }
+                report.put("phase", "running").put("androidExecution", "IN PROGRESS")
+                    .put("pid", Process.myPid()).put("started", System.currentTimeMillis())
+                    .put("device", device).put("apkSha256", hash)
+                for(key in listOf("activeStep", "activeMode", "activeTrial")) report.remove(key)
+                store.save(report)
+                val initial = reading()
+                initial.checkSafe(report.optInt("powerSource", initial.plugged), betweenSessions = true)
                 check(directory.isDirectory || directory.mkdirs())
-                // Only this screen writes to this private folder. Remove interrupted copies and exports.
                 directory.listFiles()?.filter { it.extension in setOf("part", "png") }?.forEach { check(it.delete()) }
                 for(input in BenchmarkInput.entries) {
+                    if(report.optJSONObject("benchmarks")?.optJSONObject(input.format)
+                        ?.optJSONArray("trials")?.length() == mode.trials) continue
                     failure = if(input == BenchmarkInput.RAF) "raf" else "fixtures"
                     state.update { it.copy(fixture = input.name) }
                     report.put("activeFixture", input.format)
                     input.prepare(app, directory)
                 }
                 failure = "measurement"
-                runBenchmarkSuite(report, ::battery, { input, diagnostics ->
+                runBenchmarkSuite(report, ::reading, { input, diagnostics ->
                     benchmark.sample(input.file(directory), input.hash, diagnostics) { step ->
                         report.put("activeStep", step)
                     }.also { report.remove("activeStep") }
@@ -131,29 +183,41 @@ internal class BenchmarkViewModel(
                         fixture = report.getString("activeFixture").uppercase()) }
                 }
                 ensureActive()
-                report.put("phase", "complete").put("androidExecution", "PASS")
+                report.put("phase", "complete").put("androidExecution", when {
+                    mode == BenchmarkMode.QUICK -> "QUICK CHECK"
+                    report.getInt("segment") > 1 -> "SEGMENTED"
+                    else -> "PASS"
+                })
             } catch(error: Exception) {
                 val reason = if(!isActive) "cancelled" else when(error) {
                     is TimeoutCancellationException -> "timeout"
                     is CancellationException -> "cancelled"
-                    is Overheating -> "heat"
-                    is PowerChanged -> "power"
+                    is BenchmarkStop -> {
+                        report.put("stopReading", error.reading.toJson())
+                        error.reason
+                    }
                     is IOException -> if(failure == "raf") "raf" else "storage"
                     else -> failure
                 }
                 report.put("phase", if(reason == "cancelled") "cancelled" else "failed")
                     .put("androidExecution", "INCOMPLETE").put("error", reason)
             } finally {
-                for(input in BenchmarkInput.entries) {
-                    File(editor.sourceCache, "${input.hash}.${input.format}").delete()
+                if(!compatible) {
+                    state.value = BenchmarkState(report = previous, message = R.string.b1_incompatible)
+                } else {
+                    for(input in BenchmarkInput.entries) {
+                        File(editor.sourceCache, "${input.hash}.${input.format}").delete()
+                    }
+                    report.remove("pid")
+                    report.remove("started")
+                    val message = try {
+                        store.save(report)
+                        null
+                    } catch(_: IOException) {
+                        R.string.b1_storage_error
+                    }
+                    state.value = BenchmarkState(report = report, message = message)
                 }
-                val message = try {
-                    store.save(report)
-                    null
-                } catch(_: IOException) {
-                    R.string.b1_storage_error
-                }
-                state.value = BenchmarkState(report = report, message = message)
             }
         }
     }
@@ -183,13 +247,16 @@ internal class BenchmarkViewModel(
         }
     }
 
-    private fun battery(): BatteryReading {
+    private fun reading(): BenchmarkReading {
         val status = checkNotNull(app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
         check(status.hasExtra(BatteryManager.EXTRA_TEMPERATURE) && status.hasExtra(BatteryManager.EXTRA_PLUGGED))
-        val severe = Build.VERSION.SDK_INT >= 29 &&
-            app.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
-        return BatteryReading(status.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0),
-            status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0), severe ||
-                status.getIntExtra(BatteryManager.EXTRA_HEALTH, 0) == BatteryManager.BATTERY_HEALTH_OVERHEAT)
+        val thermalStatus = if(Build.VERSION.SDK_INT >= 29)
+            app.getSystemService(PowerManager::class.java).currentThermalStatus else -1
+        val memory = ActivityManager.MemoryInfo()
+        app.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+        return BenchmarkReading(status.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0),
+            status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
+            status.getIntExtra(BatteryManager.EXTRA_HEALTH, 0) == BatteryManager.BATTERY_HEALTH_OVERHEAT,
+            thermalStatus, memory.lowMemory, Debug.getNativeHeapAllocatedSize(), memory.totalMem)
     }
 }

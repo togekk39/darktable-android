@@ -4,6 +4,7 @@ package org.example.darktableandroid
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -33,7 +34,115 @@ internal fun testMeasurement(input: BenchmarkInput, enabled: Boolean, index: Int
 
 class BenchmarkSuiteTest {
     @get:Rule val folder = TemporaryFolder()
-    private val normal = BatteryReading(300, 0, false)
+    private val normal = BenchmarkReading(300, 0, false)
+
+    @Test fun quickCheckRunsThreeSampledWorkflowsWithoutClaimingPercentiles() {
+        val report = JSONObject().put("mode", "quick")
+        val inputs = mutableListOf<BenchmarkInput>()
+        var heap = 100L
+        runBlocking {
+            runBenchmarkSuite(report, { normal.copy(nativeBytes = heap) }, { input, diagnostics ->
+                assertTrue(diagnostics)
+                inputs += input
+                heap += 10
+                testMeasurement(input, diagnostics)
+            }) {}
+        }
+        assertEquals(BenchmarkInput.entries, inputs)
+        assertEquals(3, report.completedTrials())
+        assertEquals(1, report.getInt("iterations"))
+        for(input in inputs) {
+            val item = report.getJSONObject("benchmarks").getJSONObject(input.format)
+            assertFalse(item.has("summary"))
+            val trial = item.getJSONArray("trials").getJSONObject(0)
+            assertFalse(trial.has("control"))
+            val metrics = trial.getJSONObject("diagnostics")
+            assertEquals(10L, metrics.getLong("nativeAfterCloseBytes") - metrics.getLong("nativeBeforeOpenBytes"))
+        }
+    }
+
+    @Test fun heatDuringSixthRafPairResumesAtThatPairAndKeepsTheFirstFortyFive() {
+        val device = JSONObject().put("model", "phone").put("api", 35).put("abi", "arm64-v8a").put("pageSize", 4096L)
+        val report = JSONObject().put("schema", PHONE_SCHEMA).put("mode", "full").put("segment", 1)
+            .put("device", device).put("apkSha256", "first").put("phase", "running")
+        var reading = normal
+        var checkpoint = ""
+        assertThrows(Overheating::class.java) {
+            runBlocking {
+                runBenchmarkSuite(report, { reading }, { input, diagnostics ->
+                    if(input == BenchmarkInput.RAF && report.optInt("activeTrial") == 6 && diagnostics)
+                        reading = normal.copy(thermalStatus = 2)
+                    testMeasurement(input, diagnostics)
+                }) { if(it == 45) checkpoint = report.toString() }
+            }
+        }
+        val saved = JSONObject(checkpoint).put("phase", "interrupted")
+        assertEquals(45, saved.completedTrials())
+        assertEquals("raf", saved.getString("activeFixture"))
+        assertEquals(6, saved.getInt("activeTrial"))
+        assertEquals("diagnostics", saved.getString("activeMode"))
+        assertTrue(saved.compatibleWith("first", device))
+        assertFalse(saved.compatibleWith("second", device))
+        assertFalse(saved.compatibleWith("first", JSONObject(device.toString()).put("api", 36)))
+        assertFalse(JSONObject(saved.toString()).put("schema", LEGACY_PHONE_SCHEMA).canResume())
+        assertThrows(PowerChanged::class.java) {
+            runBlocking {
+                runBenchmarkSuite(saved, { normal.copy(plugged = 1) }, { _, _ -> error("unexpected sample") }) {}
+            }
+        }
+        val modes = mutableListOf<Boolean>()
+        saved.put("segment", 2)
+        runBlocking {
+            runBenchmarkSuite(saved, { normal }, { input, diagnostics ->
+                assertEquals(BenchmarkInput.RAF, input)
+                modes += diagnostics
+                testMeasurement(input, diagnostics)
+            }) {}
+        }
+        assertEquals(31, modes.size)
+        assertEquals(listOf(false, true, false), modes.take(3))
+        assertEquals(60, saved.completedTrials())
+        assertFalse(saved.canResume())
+        val raf = saved.getJSONObject("benchmarks").getJSONObject("raf")
+        assertEquals(1, raf.getJSONArray("trials").getJSONObject(4).getInt("segment"))
+        assertEquals(2, raf.getJSONArray("trials").getJSONObject(5).getInt("segment"))
+        assertEquals(20, raf.getJSONObject("summary").getInt("n"))
+    }
+
+    @Test fun thermalWarningCancelsAnInFlightWorkflowAndRunsCleanup() {
+        val report = JSONObject().put("mode", "quick")
+        var reads = 0
+        var cleaned = false
+        val stop = assertThrows(Overheating::class.java) {
+            runBlocking {
+                runBenchmarkSuite(report, {
+                    if(++reads > 2) normal.copy(thermalStatus = 2) else normal
+                }, { _, _ ->
+                    try {
+                        delay(10_000)
+                        error("monitor missed the warning")
+                    } finally {
+                        cleaned = true
+                    }
+                }) {}
+            }
+        }
+        assertTrue(cleaned)
+        assertEquals(2, stop.reading.toJson().getInt("thermalStatus"))
+        assertEquals(0, report.completedTrials())
+    }
+
+    @Test fun heapLimitAppliesBetweenSessionsAndLowMemoryAlsoAppliesDuringARender() {
+        val high = normal.copy(nativeBytes = 1L shl 30, totalBytes = 8L shl 30)
+        high.checkSafe(0, betweenSessions = false)
+        assertThrows(MemoryPressure::class.java) { high.checkSafe(0, betweenSessions = true) }
+        assertThrows(MemoryPressure::class.java) {
+            high.copy(nativeBytes = 512L shl 20, totalBytes = 2L shl 30).checkSafe(0, betweenSessions = true)
+        }
+        assertThrows(MemoryPressure::class.java) {
+            normal.copy(lowMemory = true).checkSafe(0, betweenSessions = false)
+        }
+    }
 
     @Test fun eachFixtureHasOneWarmupAndTwentyAlternatingPairsWithNearestRankSummaries() {
         val modes = mutableListOf<Boolean>()

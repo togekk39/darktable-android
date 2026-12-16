@@ -380,34 +380,60 @@ instrumentation APK was built. That local run had no attached phone.
    signing key may conflict with an installed development build. Keep your
    existing data safe if Android refuses the update.
 2. Open the app with no photo selected. Tap **RAW performance test** and
-   **Start test**. In Traditional Chinese, use **RAW 效能測試** then **開始測試**.
+   **Start quick check**. In Traditional Chinese, use **RAW 效能測試** then
+   **開始快速測試**.
    The first run needs a network connection to fetch a 31 MB RAF from the
    pinned darktable-tests revision on GitHub. A verified copy stays in
    the app cache until Android or the user clears it. No photo picker,
    computer, ADB, root access or USB debugging is needed.
-3. Keep the screen open with the same power source. Each of three inputs
-   gets a warmup and 20 paired trials, alternating the order of control
-   and memory sampling. This runs 123 full-resolution PNG exports. The app
-   checks the source and cached hashes, preview changes, exact undo/redo,
-   PNG dimensions and sampled decoding. It deletes each temporary PNG.
+3. Keep the screen open with the same power source. The quick check runs
+   one sampled workflow per input, three full-resolution PNG exports in
+   total. Each workflow checks the source and cached hashes, preview
+   changes, exact undo/redo, PNG dimensions and sampled decoding. The app
+   deletes each temporary PNG. Quick measurements include sampling overhead.
 4. Tap **Save b1.json** and choose a destination in the system file picker.
    The app sends no results to a server. Save the latest report before
-   starting a new run. Cancel, leaving the app, a power-source change or
-   severe heat interrupts the run. Reopen the test to save a checkpoint
-   after process loss. Incomplete runs cannot serve as a baseline.
+   starting a new run. **New full test** is optional. It can heat the
+   phone considerably. It runs one warmup and 20 alternating pairs per
+   sample (123 exports in an uninterrupted run).
+
+### Interruptions and recovery
+
+The test checks power, battery health, Android thermal status (API 29+)
+and system low memory at workflow boundaries and every two seconds during
+processing. Moderate or higher thermal status or a battery overheat signal
+stops the run. Cancellation can take time while native code returns.
+Before starting another workflow it also stops if the native heap is at
+least 1 GiB or a quarter of total RAM, whichever is lower. This precaution
+applies between sessions so a temporary peak during export can subside.
+
+After an interruption, save the report. Let the phone cool and restore the
+same power source. For a memory stop, let the app process restart first.
+Choose **Resume** to keep completed work on the same APK and device.
+The app resumes its private checkpoint, never an imported file. A partial
+pair is discarded and retried. Full runs warm up again on the unfinished
+sample. Starting a new test replaces the checkpoint. Older v1 reports
+stay readable but cannot be resumed. Incomplete, segmented and quick
+results are useful for diagnosis only.
 
 ### Reading the on-device report
 
-The `darktable.android.on-device.v1` report records the APK digest, model,
+The `darktable.android.on-device.v2` report records the APK digest, model,
 Android API, ABI, page size, power source and battery temperature in tenths
 of a degree Celsius. Each entry in `benchmarks` includes the fixture digest,
-preview hashes, enabled module digest, full dimensions, paired trials and
-nearest-rank p50/p95 summaries. Operation times end at the draw of the
-updated benchmark preview. The screen shows control timings in milliseconds
+preview hashes, enabled module digest, full dimensions and trials. Quick
+checks have one diagnostics row per sample. Only a full set of 20 pairs
+has nearest-rank p50/p95 summaries. Each trial identifies its segment.
+Operation times end at the draw of the updated benchmark preview. The
+screen shows single or control timings in milliseconds
 and sampled peak PSS in MiB. The JSON keeps wall times in nanoseconds,
 process CPU in milliseconds, RSS and PSS in KiB, and heap and disk sizes
 in bytes. RSS is a process-wide high-water mark. Sampling can miss peaks
-between 250 ms readings.
+between 250 ms readings. Compare `nativeBeforeOpenBytes` and
+`nativeAfterCloseBytes` with the sampled peak. Android thermal status
+uses -1 when unavailable. A safety stop includes a `stopReading`.
+After unexpected process loss on API 30+, `exitReason` may give the
+matching Android exit category. The report excludes traces and logs.
 
 Compare reports from this mode using the same physical phone and conditions.
 Sessions reopen within the same app process. Cold and warm activity starts,
