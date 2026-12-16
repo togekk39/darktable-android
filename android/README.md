@@ -8,12 +8,38 @@ Its Android configuration assembles upstream sources in the build tree and
 keeps the official darktable checkout unchanged.
 See the [Android release notes](RELEASE_NOTES.md) for recent changes.
 
+### Download a development APK
+
+Open the [signed master build](https://github.com/togekk39/darktable-android/releases/tag/dev-latest)
+or the [Releases list](https://github.com/togekk39/darktable-android/releases)
+for an individual PR build. Download the `.apk` and its `.apk.sha256` file
+from **Assets**. Check them in the same directory using the downloaded
+filename, for example `sha256sum -c darktable-android-dev-c77a3b1.apk.sha256`.
+The CI summary links to both files.
+
+After the Android and desktop checks pass, Android CI packages the full
+ARM64 engine for Android 8.0 or later. It verifies the signed APK, publishes
+the exact files from that run and downloads them again for comparison.
+The `dependency-check` artifact only tests the native bridge.
+
+- `master` updates `dev-latest` with the persistent signing key.
+- Same-repository PRs publish `dev-pr-<number>-<run ID>` for the tested merge
+  commit. Other Android CI runs outside master publish `dev-ci-<run ID>`.
+  These previews use temporary keys. Use a separate test device if Android
+  reports a signing conflict. A rerun replaces the files for that run.
+- Fork and Dependabot PRs run the checks without publishing or receiving
+  signing credentials.
+
+### Test the engine
+
 For [roadmap A1](../docs/darktable-android-roadmap.md), follow the
 [engine APK build and ARM64 tests](NATIVE_ENGINE_TESTS.md#phase-a1).
 The default build only provides the dependency bridge. Pass a verified
 `darktableRuntimeStage` to package the photo processing engine.
 Use the [A2 physical phone checklist](NATIVE_ENGINE_TESTS.md#phase-a2) to
 test the system picker, sharing, editing and external export with `devRelease`.
+
+### Android editor
 
 The Android UI opens one document directly into a fixed split editor: preview
 above, tool controls below, with four persistent bottom tabs and no app-title
