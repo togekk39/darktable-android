@@ -4,6 +4,11 @@ name: Experimental Android engine APK
 # This does not enable the default Gradle engine or establish device execution.
 on:
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Include the portable B1 phone benchmark in the Actions artifact
+        type: boolean
+        default: false
   push:
     branches: [feature/android-raw-editor]
     paths:
@@ -31,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-engine-${{ github.ref }}
+  group: android-engine-${{ github.ref }}${{ inputs.benchmark && '-b1' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -130,6 +135,8 @@ jobs:
             2>&1 | tee "$task_root/logs/gradle-build.log"
       - name: Collect audited APK, signature and matching runtime manifests
         shell: bash
+        env:
+          BENCHMARK: ${{ inputs.benchmark }}
         run: |
           set -euo pipefail
           task_root="$RUNNER_TEMP/darktable-android-engine"
@@ -145,9 +152,16 @@ jobs:
             | tee "$task_root/artifacts/apk-signature.txt"
           apksigner verify --verbose --min-sdk-version 26 "$test_apk" \
             | tee "$task_root/artifacts/test-apk-signature.txt"
+          kit=()
+          if [[ "$BENCHMARK" == true ]]; then
+            ref="$task_root/gpr-reference"
+            cmake -S mobile -B "$ref" -DCMAKE_BUILD_TYPE=Release -DDT_MOBILE_WITH_GPR_SDK=ON
+            cmake --build "$ref" --target dt_mobile_gpr --parallel 2
+            kit=(--pack-benchmark "$ref" "$task_root/artifacts/b1.pyz")
+          fi
           python3 mobile/tools/test-android-engine.py --stage "$task_root/runtime-stage" \
             --native-build "$DT_MOBILE_ENGINE_BUILD" --apk "$apk" --test-apk "$test_apk" \
-            --report "$task_root/artifacts/engine-apks.json"
+            --report "$task_root/artifacts/engine-apks.json" "${kit[@]}"
           cp "$apk" "$task_root/artifacts/"
           cp "$test_apk" "$task_root/artifacts/"
           cp android/NATIVE_ENGINE_TESTS.md "$task_root/artifacts/"
@@ -166,6 +180,25 @@ jobs:
           does not establish complete desktop RAW/format or editing feature parity.
           TEXT
           cat "$task_root/artifacts/VALIDATION.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the B1 kit without an Android device
+        if: inputs.benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          task_root="$RUNNER_TEMP/darktable-android-engine"
+          corpus=$(git rev-parse HEAD:src/tests/integration)
+          url="https://raw.githubusercontent.com/darktable-org/darktable-tests/$corpus/images/xtransIV.raf"
+          curl -fsSL --retry 3 "$url" -o "$task_root/xtransIV.raf"
+          cd "$task_root/artifacts"
+          python3 -I b1.pyz --raf "$task_root/xtransIV.raf" --report b1-inputs.json
+          {
+            echo '### B1 phone benchmark'
+            echo 'The offline input check passed. No device measurements were taken.'
+            echo "Download [xtransIV.raf]($url) separately. Verify the kit before running it."
+            echo '~~~'
+            sha256sum b1.pyz "$task_root/xtransIV.raf" | sed "s|$task_root/||"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-android-engine-${{ github.sha }}
@@ -186,7 +219,7 @@ jobs:
             android/app/build/test-results/
   publish-apk:
     needs: engine-apk
-    if: github.ref == 'refs/heads/feature/android-raw-editor'
+    if: github.ref == 'refs/heads/feature/android-raw-editor' && !inputs.benchmark
     permissions:
       actions: read
       contents: write
