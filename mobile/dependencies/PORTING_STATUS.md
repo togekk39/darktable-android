@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Android port status — 2026-10-29
 
+> The first-PNG-preview observations below describe earlier builds.
+> [B1](../../android/NATIVE_ENGINE_TESTS.md#first-png-preview) reproduces
+> the difference, identifies the cause and tests the first frame directly.
+
 The Android port remains incomplete. The experimental ARM64/API 26 root build
 now compiles, links and installs the configured desktop engine, JNI adapter and
 modules using real GTK3 Broadway and Android Bionic. Its installed runtime has

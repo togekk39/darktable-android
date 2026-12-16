@@ -425,6 +425,14 @@ int main(int argc, char **argv)
   CHECK(dt_mobile_configure_runtime(temporary_root, module_directory, temporary_root)
         == DT_MOBILE_ERROR_IO);
   ENGINE_OK(dt_mobile_open(argv[1], &session));
+  // compare the very first downsample before any edits or other renders
+  ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
+  ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &after, &edited_width, &edited_height));
+  CHECK(before && after && width == 96 && height == 96);
+  CHECK(width == edited_width && height == edited_height);
+  CHECK(!memcmp(before, after, (size_t)width * height * 4));
+  dt_mobile_free_buffer(before); before = NULL;
+  dt_mobile_free_buffer(after); after = NULL;
   CHECK(mobile_lens_auto_checks());
   CHECK(dt_mobile_headless_masks_fixture());
   CHECK(instance_priority_range_fixture());

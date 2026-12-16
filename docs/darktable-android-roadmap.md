@@ -2,13 +2,13 @@
 
 - 專案：[`togekk39/darktable-android`](https://github.com/togekk39/darktable-android)
 - 基準分支：`master`（不是 `main`）
-- 已驗收基準：`ae4139bdf18a5c39f71c24f1fb3eab320c139cc9`（PR #15，2026-11-20）
+- B1 開發基準為 `a445b6f0fe546a6f85d08a8d8fe04de6578cfde5`（PR #18 合併後的 master）。
 - 規劃基準：2026-12-13 專案驗收；開工前必須重新確認最新 `master` 與實際工作分支。
 - 目標：在保留官方 darktable 演算法與桌面建置的前提下，建立穩定、非破壞式、適合手機觸控的原生 Android RAW 編輯器，逐步達成桌面版核心修圖功能對等。
 
-> **Codex 執行原則：這是一份跨階段 roadmap，不是要求在單一 PR 完成全部項目。** 先驗證現況，依序執行 Phase A1。每個子階段獨立建立可審查的 PR，完成驗收再進入下一階段。不可將尚未執行的裝置測試標記為通過，也不可為了趕進度而略過失敗的測試。
+> **目前進度為 B1。** 使用者已回報 A2 實機測試通過。每個子階段獨立建立可審查的 PR，完成驗收後再進入下一階段。未執行的測試不得列為通過，失敗結果須保留。B2 需等同一台實機的 B1 數據。
 
-## 0. Current baseline：目前已完成的工作
+## 0. PR #15 規劃時的基準與限制
 
 | 領域 | 基準狀態 | 證據與限制 |
 |---|---|---|
@@ -67,7 +67,7 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 
 ### A1 — Reproducible engine-enabled APK and instrumentation
 
-**下一個 PR 必須優先處理這個子階段。**
+[PR #17](https://github.com/togekk39/darktable-android/pull/17) 已合併。建置方式與當時的測試範圍見 [A1 紀錄](../android/NATIVE_ENGINE_TESTS.md#phase-a1)。
 
 - 讀取實際 Gradle flavors、prebuilt engine route、runtime staging、CI/release workflows 與現有 instrumentation tests；重新確認最新 commit、上游 lock、APK build variant、ABI、API floor。
 - 以目前官方鎖定的 bootstrap 建立完整 engine-enabled main/test APK；驗證 APK 簽章、native libraries、runtime assets、ABI、ELF/ZIP alignment、必要 symbols、asset SHA-256。維持 release 簽章的既有權限邊界；CI 不應公開 keystore。
@@ -86,7 +86,7 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 
 ### A2 — Physical-device acceptance and real UI workflow
 
-> [PR #17](https://github.com/togekk39/darktable-android/pull/17) 已合併 A1。以 `c77a3b1b1d` 為基準的 A2 修正版已通過本機封裝檢查，但目前沒有連線的 ARM64 實體手機。A2 與 Phase A 仍為 **BLOCKED**，詳見[真機驗收步驟與測試紀錄](../android/NATIVE_ENGINE_TESTS.md#phase-a2)。
+> [PR #18](https://github.com/togekk39/darktable-android/pull/18) 已合併，**A2 實機驗收通過**（使用者回報）。未提供該次實測的 APK 雜湊、裝置資訊或逐項報告。保留[先前本機未連上手機的紀錄](../android/NATIVE_ENGINE_TESTS.md#phase-a2)，不推定其他裝置、頁面大小或個別例外情境已通過。
 
 - 在至少一台可用的 ARM64 實體 Android 手機，以相同 commit 的 engine-enabled APK 執行完整 UI 測試，而不只測 JNI。其他 API 或 16 KiB page-size 裝置依可用設備擴大驗證；無設備須列為 coverage gap。
 - 測試 Android 文件選擇器、檔案管理員 Share、無副檔名 URI、實際 GPR、曝光／白平衡／AgX、裁切、Undo/Redo、全解析度輸出、匯出到外部儲存位置及輸出檔重新開啟。
@@ -98,6 +98,8 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 ## Phase B — Performance, Memory & Runtime Reliability
 
 ### B1 — Benchmark and diagnostics baseline
+
+> **進行中，等待 ARM64 實機數據。** [量測指令、固定樣本與回歸紀錄](../android/NATIVE_ENGINE_TESTS.md#phase-b1) 使用同一組已驗證的 devDebug 主程式與測試 APK。先前 A2 的操作結果不提供 B1 計時數據。上游維持 `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`。
 
 - 在真實 ARM64 裝置上建立可重複的效能基準，固定 APK、樣本、預覽尺寸、處理模組、裝置溫度／供電與 CPU/OpenCL 狀態。以實際像素數記錄 GPR/DNG/RAW 樣本，涵蓋小、中、大照片。
 - 分別量測 cold/warm startup、首次 RAW preview、參數調整至更新畫面的延遲、Undo/Redo、全解析度 export、peak RSS/PSS、CPU、ANR、記憶體及 cache/disk 使用量。提供多次測試的 p50/p95（樣本數需足以支持解讀），不得使用虛擬模擬器時間作真實效能。
@@ -266,9 +268,9 @@ Next action:
 
 「CONDITIONAL」只代表可審查的局部成果，不代表通過該 Phase gate。每個測試的 status 要忠實反映實際執行結果，N/A 須說明原因。報告不得包含簽章金鑰或私人相片。
 
-## 4. Recommended first Codex task
+## 4. 原始 A1 任務範本（歷史紀錄）
 
-請先完成 Phase A1，而不是一次執行整份 roadmap。建議使用以下任務文字：
+下列範本保留最初的 A1 工作範圍，現行任務見上方進度。
 
 ```text
 Repository: togekk39/darktable-android
@@ -308,6 +310,6 @@ commit and APK. Do not merge the PR or start Phase A2 without review.
 ## 5. Scope and planning notes
 
 - Roadmap 的 Phase、優先度、Beta/stable 門檻及 PR 拆分是依目前驗收結果擬定的工程建議，並非專案既定承諾或官方 darktable 發布計畫。
-- 目前已取得 repository 文件、PR 和 CI 成功紀錄，未在本次驗收自行重新編譯或連接實體 Android 裝置。最新 APK 真機行為與效能尚未確認。
+- 建立規劃時以 repository 文件、PR 和 CI 紀錄為依據。後續實機驗收與可重現的效能數據分階段補充。
 - 優先建立可用的單張非破壞式 RAW 編輯器，而不是要求完整 GTK／桌面 lighttable、列印、tethering 等功能才能發布。完整桌面工作流程是否納入產品範圍，由後續需求決定。
 - 不使用虛構工時、完成百分比或發布日期。依可重現證據、實際測試裝置與開發結果更新 roadmap 狀態。

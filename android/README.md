@@ -38,6 +38,8 @@ The default build only provides the dependency bridge. Pass a verified
 `darktableRuntimeStage` to package the photo processing engine.
 Use the [A2 physical phone checklist](NATIVE_ENGINE_TESTS.md#phase-a2) to
 test the system picker, sharing, editing and external export with `devRelease`.
+For [B1 benchmarks](NATIVE_ENGINE_TESTS.md#phase-b1), use the matching
+engine-enabled `devDebug` pair and a dedicated physical ARM64 phone.
 
 ### Android editor
 

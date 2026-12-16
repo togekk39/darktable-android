@@ -93,10 +93,10 @@ separate scopes; the default Android dependency-only build still disables the
 processing engine. A matching engine, original plugins and complete runtime data
 must be packaged before the interface can process an image.
 
-The separately recorded first-PNG-preview observation remains relevant to pixel
-checks: regressions explicitly prime the unchanged original pipeline before
-requiring stable baselines and exact undo/redo. See the verification record for
-current results rather than inferring processing parity from widget counts.
+The [PNG regression](../android/NATIVE_ENGINE_TESTS.md#first-png-preview)
+compares the first downsampled preview with the next frame before any edit.
+The mobile preview refreshes the input color space after module synchronization.
+Undo and redo still require exact pixels.
 
 `dt_mobile_set_whitebalance_gains` applies all active coefficients together,
 selects the original user-defined setting and clears its late color-adaptation

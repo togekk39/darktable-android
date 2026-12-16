@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<paths>
+  <files-path name="benchmark" path="engine-benchmark/"/>
+</paths>
