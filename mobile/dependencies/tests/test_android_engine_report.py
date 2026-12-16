@@ -5,10 +5,13 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 
 path = Path(__file__).resolve().parents[2] / "tools/test-android-engine.py"
@@ -242,6 +245,118 @@ class PhysicalUiReportTest(unittest.TestCase):
                 self.assertEqual(self.run_ui(**options)["androidExecution"], "FAIL")
 
 
+class BenchmarkKitTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = self.root = Path(folder.name)
+        self.kit = root / "b1.pyz"
+        self.raf = root / "input.raf"
+        self.raf.write_bytes(b"raf")
+        self.main = root / "main.apk"
+        self.main.write_bytes(b"main")
+        self.test_apk = test = root / "test.apk"
+        with zipfile.ZipFile(test, "w") as apk:
+            apk.writestr("classes2.dex", b"Lorg/example/darktableandroid/EditorBenchmarkTest;")
+        self.package = dict(variant="devDebug", abi="arm64-v8a", runtime={"apkSha256": smoke.sha256(self.main)},
+                            testApkSha256=smoke.sha256(test), sourceCommit="a" * 40)
+        self.cache = root / "CMakeCache.txt"
+        self.cache.write_text("CMAKE_BUILD_TYPE:STRING=Release\nUSE_OPENCL:BOOL=OFF\n")
+        sdk = root / "_deps/dt_gpr_source-src"
+        fusion = sdk / "data/samples/Fusion/GPBK7066.GPR"
+        fusion.parent.mkdir(parents=True)
+        fusion.write_bytes(b"gpr")
+        (sdk / "LICENSE-MIT").write_text("GoPro")
+        fixtures = {key: (w, h, hashlib.sha256(key.encode()).hexdigest())
+                    for key, (w, h, _) in smoke.BENCHMARK_FIXTURES.items()}
+        for change in (patch.dict(smoke.BENCHMARK_FIXTURES, fixtures), patch.object(smoke, "GPR", smoke.sha256(fusion)),
+                       patch.object(smoke, "hero7_dng", return_value=b"dng"), patch("builtins.print")):
+            change.start()
+            self.addCleanup(change.stop)
+        self.argv = ["runner", "--stage", "stage", "--native-build", folder.name, "--apk", str(self.main),
+                     "--test-apk", str(test), "--report", str(root / "audit.json"),
+                     "--pack-benchmark", folder.name, str(self.kit)]
+
+    def pack(self, manifest=f'android:authorities(0x01010018)="{smoke.APP}.benchmark"'):
+        with patch("sys.argv", self.argv), patch.object(smoke, "audit", return_value=self.package), \
+                patch.object(smoke, "command", return_value=manifest):
+            return smoke.main()
+
+    def check(self, *extra):
+        report = self.root / "results.json"
+        argv = [str(self.kit), "--raf", str(self.raf), "--report", str(report), *extra]
+        with patch("sys.argv", argv), patch.object(smoke, "command") as command:
+            status = smoke.kit_main()
+            command.assert_not_called()
+        saved = json.loads(report.read_text())
+        self.assertEqual(saved["androidExecution"], "NOT RUN")
+        self.assertNotIn(str(self.root), report.read_text())
+        return status, saved
+
+    def test_kit_runs_without_build_tree_or_device(self):
+        self.assertEqual(self.pack(), 0)
+        self.main.unlink()
+        self.cache.unlink()
+        subprocess.run([sys.executable, "-I", str(self.kit), "--help"], check=True, capture_output=True)
+        status, report = self.check()
+        self.assertEqual(status, 0)
+        self.assertEqual(report["benchmarkKitSha256"], smoke.sha256(self.kit))
+        self.assertEqual(report["sourceCommit"], self.package["sourceCommit"])
+        self.assertEqual(report["phase"], "complete")
+        self.assertEqual(list(report["benchmarks"]), ["gpr", "dng", "raf"])
+        self.assertNotIn("summary", report["benchmarks"]["gpr"])
+        with self.assertRaisesRegex(smoke.InvalidMeasurement, "Incomplete benchmark suite"):
+            smoke.checked_suite(self.root / "results.json")
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.check()
+
+    def test_kit_never_overwrites_previous_build(self):
+        self.kit.write_bytes(b"existing")
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.pack()
+        self.assertEqual(self.kit.read_bytes(), b"existing")
+
+    def test_kit_requires_benchmark_provider_and_test(self):
+        self.assertEqual(self.pack(manifest=f'android:name="{smoke.APP}.benchmark"'), 1)
+        self.assertFalse(self.kit.exists())
+        with zipfile.ZipFile(self.test_apk, "w") as apk:
+            apk.writestr("classes.dex", b"other")
+        self.argv[self.argv.index("--report") + 1] = str(self.root / "second.json")
+        self.assertEqual(self.pack(), 1)
+        self.assertFalse(self.kit.exists())
+
+    def test_kit_cannot_supply_device_results_in_the_build_audit(self):
+        self.package["androidExecution"] = "PASS"
+        self.assertEqual(self.pack(), 0)
+        status, report = self.check()
+        self.assertEqual(status, 1)
+        self.assertEqual(report["package"], "FAIL")
+
+    def test_kit_requires_the_cpu_build_before_packaging(self):
+        self.cache.write_text("CMAKE_BUILD_TYPE:STRING=Release\nUSE_OPENCL:BOOL=ON\n")
+        self.assertEqual(self.pack(), 1)
+        self.assertFalse(self.kit.exists())
+
+    def test_kit_rejects_changed_apk_before_device_access(self):
+        self.assertEqual(self.pack(), 0)
+        with zipfile.ZipFile(self.kit) as original:
+            files = {name: original.read(name) for name in original.namelist()}
+        with zipfile.ZipFile(self.kit, "w") as changed:
+            for name, data in files.items():
+                changed.writestr(name, b"other" if name == "test.apk" else data)
+        status, report = self.check("--serial", "private", "--battery-range", "280", "300")
+        self.assertEqual(status, 1)
+        self.assertEqual(report["package"], "FAIL")
+        self.assertIn("APK pair", report["error"])
+
+    def test_kit_rejects_wrong_raf_before_install(self):
+        self.assertEqual(self.pack(), 0)
+        self.raf.write_bytes(b"wrong")
+        status, report = self.check("--serial", "private", "--battery-range", "280", "300")
+        self.assertEqual(status, 1)
+        self.assertEqual(report["activeFixture"], "raf")
+
+
 class BenchmarkReportTest(unittest.TestCase):
     power = """Current Battery Service state:
   AC powered: false
@@ -265,8 +380,8 @@ class BenchmarkReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             smoke.percentiles(data[:-1], ["ns"])
 
-    def run_phone(self, diagnostics=True, fault=None, suite=False):
-        digest = "f" * 64
+    def run_phone(self, diagnostics=True, fault=None, suite=False, portable=False):
+        digest = hashlib.sha256(b"apk").hexdigest()
         calls = []
         modes = []
         launches = 0
@@ -372,10 +487,24 @@ class BenchmarkReportTest(unittest.TestCase):
 
             package = {"variant": "devDebug", "runtime": {"apkSha256": digest}, "testApkSha256": digest,
                        "stageManifestSha256": "1" * 64, "upstream": "2" * 40, "sourceCommit": "3" * 40}
+            if portable:
+                bundle = build / "b1.pyz"
+                with zipfile.ZipFile(bundle, "w") as kit:
+                    kit.writestr("audit.json", json.dumps(dict(package, abi="arm64-v8a", backend="CPU",
+                                                              openCL=False, buildType="Release")))
+                    for name in ("main.apk", "test.apk"):
+                        kit.writestr(name, b"apk")
+                    kit.writestr("fusion.gpr", b"gpr")
+                    kit.writestr("hero7.dng", b"dng")
+                argv = [str(bundle), "--raf", str(raw.with_suffix(".raf")), "--serial", "private",
+                        "--report", str(output), "--battery-range", "280", "300"]
+                (build / "CMakeCache.txt").unlink()
             with patch.dict(smoke.BENCHMARK_FIXTURES, fixtures), patch("sys.argv", argv), patch("builtins.input"), \
                     patch.object(smoke, "command", side_effect=command), \
-                    patch.object(smoke, "audit", return_value=package), patch("builtins.print"):
-                status = smoke.main()
+                    patch.object(smoke, "audit", return_value=package) as audit, patch("builtins.print"):
+                status = smoke.kit_main() if portable else smoke.main()
+                if portable:
+                    audit.assert_not_called()
             report = json.loads(output.read_text())
             self.assertEqual(status == 0, report["androidExecution"] == "PASS")
             self.assertNotIn("private", output.read_text())
@@ -401,6 +530,16 @@ class BenchmarkReportTest(unittest.TestCase):
             self.assertEqual(case["fixtureSha256"], hashlib.sha256(extension.encode()).hexdigest())
             self.assertEqual(case["summary"]["n"], 20)
             self.assertIn("pairedOverhead", case["summary"])
+
+    def test_kit_uses_the_same_phone_checks_and_measurements_as_the_local_build(self):
+        for fault in (None, "emulator", "lost connection"):
+            with self.subTest(fault=fault):
+                local, modes = self.run_phone(suite=True, fault=fault)
+                kit, kit_modes = self.run_phone(suite=True, portable=True, fault=fault)
+                self.assertEqual(kit_modes, modes)
+                self.assertEqual(kit["benchmarks"], local["benchmarks"])
+                self.assertEqual(kit["androidExecution"], local["androidExecution"])
+                self.assertEqual(kit["phase"], local["phase"])
 
     def test_suite_keeps_prior_results_but_stops_on_device_power_or_connection_change(self):
         for fault, active in (("changed phone", "dng"), ("changed serial", "dng"),

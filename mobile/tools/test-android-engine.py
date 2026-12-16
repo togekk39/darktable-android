@@ -19,7 +19,7 @@ import time
 import uuid
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parent.parent.parent
 NAMESPACE = "org.example.darktableandroid"
 APP = NAMESPACE + ".dev"
 RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
@@ -602,6 +602,103 @@ def verify_installed_pair(adb, report):
              and installed_hash(adb, APP + ".test") == report["testApkSha256"], "Installed APK pair changed")
 
 
+def check_benchmark_build(build):
+    cache = (build / "CMakeCache.txt").read_text().splitlines()
+    validate("USE_OPENCL:BOOL=OFF" in cache and "CMAKE_BUILD_TYPE:STRING=Release" in cache,
+             "Use the Release CPU engine with OpenCL disabled")
+
+
+def hero7_dng(reference, source, directory):
+    import ctypes as c
+
+    validate(sha256(source) == "0c2003137feb0ca7c9a8adf6cd832bc8fba7ff1b89cf5d77822b22558b9a20fe",
+             "Unexpected HERO7 input")
+    decoder = c.CDLL(str(reference.resolve() / "libdt_mobile_gpr.so"))
+    decoder.dt_mobile_gpr_prepare.argtypes = [c.c_char_p, c.c_char_p, c.POINTER(c.c_char_p), c.c_char_p, c.c_size_t]
+    decoder.dt_mobile_gpr_cleanup.argtypes = [c.c_char_p]
+    decoder.dt_mobile_gpr_cleanup.restype = None
+    temporary, error = c.c_char_p(), c.create_string_buffer(512)
+    status = decoder.dt_mobile_gpr_prepare(os.fsencode(source), os.fsencode(directory), c.byref(temporary),
+                                           error, len(error))
+    validate(status == 0, "Could not convert the HERO7 reference sample")
+    try:
+        return Path(os.fsdecode(temporary.value)).read_bytes()
+    finally:
+        decoder.dt_mobile_gpr_cleanup(temporary)
+
+
+def prepare_benchmark_kit(args, package):
+    reference, target = args.pack_benchmark
+    check_benchmark_build(args.native_build)
+    manifest = command("aapt2", "dump", "xmltree", args.apk, "--file", "AndroidManifest.xml")
+    validate(re.search(r'android:authorities\(0x[0-9a-f]+\)="' + re.escape(APP + ".benchmark") + '"', manifest),
+             "Missing benchmark provider")
+    descriptor = f"L{NAMESPACE.replace('.', '/')}/EditorBenchmarkTest;".encode()
+    with zipfile.ZipFile(args.test_apk) as test:
+        validate(any(descriptor in test.read(name) for name in test.namelist()
+                     if re.fullmatch(r"classes\d*\.dex", name)), "Missing benchmark test")
+    sdk = reference / "_deps/dt_gpr_source-src"
+    samples = sdk / "data/samples"
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        gpr = (samples / "Fusion/GPBK7066.GPR").read_bytes()
+        validate(hashlib.sha256(gpr).hexdigest() == GPR, "Unexpected Fusion GPR")
+        dng = hero7_dng(reference, samples / "HERO7/GOPR9231.GPR", directory)
+        validate(hashlib.sha256(dng).hexdigest() == BENCHMARK_FIXTURES["dng"][2], "Unexpected HERO7 DNG")
+        archive = Path(directory) / "b1.pyz"
+        with zipfile.ZipFile(archive, "x") as kit:
+            kit.write(__file__, "engine.py")
+            kit.writestr("__main__.py", "from engine import kit_main\nraise SystemExit(kit_main())\n")
+            kit.writestr("audit.json", json.dumps(dict(package, backend="CPU", openCL=False, buildType="Release")))
+            kit.write(args.apk, "main.apk")
+            kit.write(args.test_apk, "test.apk")
+            kit.writestr("fusion.gpr", gpr)
+            kit.writestr("hero7.dng", dng, compress_type=zipfile.ZIP_DEFLATED)
+            kit.write(sdk / "LICENSE-MIT", "GoPro-LICENSE-MIT")
+            for name in ("LICENSE", "NOTICE.md", "THIRD_PARTY_LICENSES.md"):
+                kit.write(ROOT / name, name)
+        # publish only a complete archive, without replacing a previous kit
+        os.link(archive, target)
+    return sha256(target)
+
+
+def kit_main():
+    parser = argparse.ArgumentParser(description="check the B1 kit or measure all three inputs on one ARM64 phone")
+    parser.add_argument("--raf", required=True, type=Path, help="pinned X-Trans IV RAF from darktable-tests")
+    parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--serial", help="omit for offline verification without installing the APKs")
+    parser.add_argument("--battery-range", type=int, nargs=2, metavar=("MIN", "MAX"))
+    parser.add_argument("--iterations", type=int)
+    args = parser.parse_args()
+    if args.report.exists() or args.report.is_symlink():
+        parser.error("Choose a new report path")
+    if args.serial:
+        check_benchmark_options(parser, args)
+    elif args.battery_range or args.iterations is not None:
+        parser.error("Phone measurements require --serial")
+    args.ui_release = args.benchmark = args.native_build = None
+    args.diagnostics = True
+    with tempfile.TemporaryDirectory() as directory, args.report.open("x", encoding="utf-8") as output:
+        args.apk, args.test_apk, gpr, dng = (Path(directory) / name for name in
+                                             ("main.apk", "test.apk", "fusion.gpr", "hero7.dng"))
+        args.benchmark_suite = [gpr, dng, args.raf]
+        return run_checks(args, output, benchmarking=True, kit_path=Path(sys.argv[0]))
+
+
+def unpack_benchmark_kit(archive, args):
+    with zipfile.ZipFile(archive) as kit:
+        package = json.loads(kit.read("audit.json"))
+        validate(isinstance(package, dict) and not {"phase", "package", "androidExecution", "error"} & package.keys(),
+                 "Unexpected execution status in build audit")
+        validate(package["variant"] == "devDebug" and package["abi"] == "arm64-v8a" and package["backend"] == "CPU"
+                 and package["openCL"] is False and package["buildType"] == "Release", "Invalid B1 build")
+        for path in (args.apk, args.test_apk, *args.benchmark_suite[:2]):
+            with kit.open(path.name) as source, path.open("xb") as output:
+                shutil.copyfileobj(source, output)
+    validate(sha256(args.apk) == package["runtime"]["apkSha256"] and sha256(args.test_apk) == package["testApkSha256"],
+             "APK pair differs from the build audit")
+    return dict(package, benchmarkKitSha256=sha256(archive))
+
+
 def run_benchmark(args, report, output=None):
     report["phase"] = "benchmark-input"
     if args.benchmark:
@@ -616,9 +713,12 @@ def run_benchmark(args, report, output=None):
             inputs.append(benchmark_input(path, *expected))
         del report["activeFixture"]
         report["benchmarks"] = {case["format"]: case for _, case in inputs}
-    cache = (args.native_build / "CMakeCache.txt").read_text().splitlines()
-    validate("USE_OPENCL:BOOL=OFF" in cache and "CMAKE_BUILD_TYPE:STRING=Release" in cache,
-             "Use the Release CPU engine with OpenCL disabled")
+    if args.native_build is not None:
+        check_benchmark_build(args.native_build)
+    else:
+        validate("benchmarkKitSha256" in report, "Missing build audit")
+        if not args.serial:
+            return
     report.update(backend="CPU", openCL=False,
                   edit="exposure +1 EV", export="PNG full size, quality 95", iterations=args.iterations,
                   batteryRangeDeciC=args.battery_range, diagnostics=args.diagnostics)
@@ -787,6 +887,15 @@ def write_report(output, report):
     output.flush()
 
 
+def check_benchmark_options(parser, args):
+    if not args.battery_range or args.battery_range[0] > args.battery_range[1]:
+        parser.error("Benchmarks require an ordered --battery-range MIN MAX")
+    if args.iterations is None:
+        args.iterations = 20
+    if not 20 <= args.iterations <= 100:
+        parser.error("--iterations must be between 20 and 100")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
@@ -797,6 +906,8 @@ def main():
         parser.add_argument("--" + name, type=Path, required=name == "report")
     parser.add_argument("--ui-release", nargs=2, metavar=("COMMIT", "APK_SHA256"),
                         help="guide a physical test of the installed dev release with --gpr (default: one USB phone)")
+    parser.add_argument("--pack-benchmark", nargs=2, type=Path, metavar=("GPR_REFERENCE_BUILD", "OUTPUT.pyz"),
+                        help="package the audited devDebug pair and GoPro inputs for B1 phone testing")
     benchmarks = parser.add_mutually_exclusive_group()
     benchmarks.add_argument("--benchmark", nargs=4, metavar=("RAW", "WIDTH", "HEIGHT", "SHA256"),
                             help="benchmark one fixture on a dedicated physical phone using the audited devDebug pair")
@@ -814,8 +925,8 @@ def main():
         parser.error("Choose a new report path")
     benchmarking = bool(args.benchmark or args.benchmark_suite)
     if args.compare_benchmarks:
-        if any((args.stage, args.native_build, args.test_apk, args.ui_release, benchmarking, args.battery_range,
-                args.iterations is not None, args.diagnostics, args.serial, args.gpr, args.emulator_mode,
+        if any((args.stage, args.native_build, args.test_apk, args.ui_release, args.pack_benchmark, benchmarking,
+                args.battery_range, args.iterations is not None, args.diagnostics, args.serial, args.gpr, args.emulator_mode,
                 args.boot_timeout is not None)):
             parser.error("Offline comparison only needs --compare-benchmarks and --report")
         try:
@@ -827,19 +938,20 @@ def main():
         with args.report.open("x", encoding="utf-8") as output:
             write_report(output, comparison)
         return 0
+    if args.pack_benchmark:
+        target = args.pack_benchmark[1]
+        if target.exists() or target.is_symlink() or target.resolve() == args.report.resolve():
+            parser.error("Choose a new kit path separate from the report")
+        if args.ui_release or args.serial or args.gpr or args.emulator_mode or benchmarking or args.boot_timeout is not None:
+            parser.error("Pack only the devDebug pair without device options")
     if args.boot_timeout is None:
         args.boot_timeout = 300
     if benchmarking:
         if args.ui_release or args.gpr or args.emulator_mode or not args.serial:
             parser.error("Benchmarks require --serial and cannot use --ui-release, --gpr or an emulator")
-        if not args.battery_range or args.battery_range[0] > args.battery_range[1]:
-            parser.error("Benchmarks require an ordered --battery-range MIN MAX")
+        check_benchmark_options(parser, args)
         if args.benchmark_suite:
             args.diagnostics = True
-        if args.iterations is None:
-            args.iterations = 20
-        if not 20 <= args.iterations <= 100:
-            parser.error("--iterations must be between 20 and 100")
     elif args.iterations is not None or args.battery_range or args.diagnostics:
         parser.error("Benchmark options require --benchmark or --benchmark-suite")
     if args.ui_release:
@@ -856,7 +968,7 @@ def main():
         return run_checks(args, output, benchmarking)
 
 
-def run_checks(args, output, benchmarking):
+def run_checks(args, output, benchmarking, kit_path=None):
     report = {"phase": "package", "package": "FAIL", "androidExecution": "NOT RUN"}
     try:
         if args.ui_release:
@@ -868,15 +980,21 @@ def run_checks(args, output, benchmarking):
                 report["stageVerification"] = "PASS"
             else:
                 report["stageVerification"] = "NOT RUN locally - check the matching development release job"
+        elif kit_path:
+            report.update(unpack_benchmark_kit(kit_path, args))
         else:
-            report.update(audit(args))
+            package = audit(args)
+            report.update(package)
+            if args.pack_benchmark:
+                report["benchmarkKitSha256"] = prepare_benchmark_kit(args, package)
         report["package"] = "PASS"
         if args.ui_release:
             run_physical_ui(args, report)
             report["androidExecution"] = "PASS"
         elif benchmarking:
             run_benchmark(args, report, output)
-            report["androidExecution"] = "PASS"
+            if args.serial:
+                report["androidExecution"] = "PASS"
         elif args.serial:
             run_device(args, report)
             report["androidExecution"] = "PASS"
