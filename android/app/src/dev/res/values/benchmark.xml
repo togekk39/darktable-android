@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="b1_title">RAW performance test</string>
+    <string name="b1_start">Start test</string>
+    <string name="b1_again">Run again</string>
+    <string name="b1_save">Save b1.json</string>
+    <string name="b1_scope">Test GPR, DNG and RAF using 20 paired trials per image. Each trial opens the sample, adjusts exposure, undoes and redoes the edit, and exports a full-size PNG. Only test images are used.</string>
+    <string name="b1_conditions">The first run downloads a 31 MB RAF from GitHub. No photos or results are uploaded. Let the phone cool first. Keep this screen open and the power source unchanged. Save the report before running again.</string>
+    <string name="b1_limits">Runs in one app process. Startup times and system crash and ANR logs require an external test.</string>
+    <string name="b1_prepare">Preparing %1$s…</string>
+    <string name="b1_measuring">%1$s · Pairs complete %2$d / %3$d</string>
+    <string name="b1_running">Keep this screen open. Each pair runs once with memory sampling and once without it.</string>
+    <string name="b1_complete">On-device test complete</string>
+    <string name="b1_partial">%1$s · Pairs recorded %2$d / %3$d</string>
+    <string name="b1_cancelled">Test stopped. You can save the incomplete report.</string>
+    <string name="b1_interrupted">Previous test interrupted. Run again to finish all three images.</string>
+    <string name="b1_power">Power source changed. Keep the phone plugged in or unplugged throughout the next test.</string>
+    <string name="b1_heat">Test stopped due to heat. Let the phone cool before retrying.</string>
+    <string name="b1_raf_error">Cannot download or verify the RAF. Check your connection and free storage, then retry.</string>
+    <string name="b1_storage_error">Check available storage. The latest results may only be available on this screen.</string>
+    <string name="b1_error">Test incomplete. Save the report to see which step failed.</string>
+    <string name="b1_saved">Report saved.</string>
+    <string name="b1_save_error">Could not save the report. Try another location.</string>
+    <string name="b1_result">%1$s · Paired trials (%2$d)</string>
+    <string name="b1_times">Time (ms)</string>
+    <string name="b1_preview">First preview</string>
+    <string name="b1_exposure">Exposure +1 EV</string>
+    <string name="b1_export">PNG export</string>
+    <string name="b1_pss">Peak PSS (MiB)</string>
+</resources>
