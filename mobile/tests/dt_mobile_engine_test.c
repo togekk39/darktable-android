@@ -110,6 +110,7 @@ static int parameter_equals(const char *json, const char *operation, const char 
 #include "dt_mobile_tone_equalizer_checks.h"
 #include "dt_mobile_editor_actions_checks.h"
 #include "dt_mobile_wb_presets_checks.h"
+#include "dt_mobile_xtrans_preview_checks.h"
 #include "dt_mobile_path_mask_checks.h"
 #include "dt_mobile_parametric_checks.h"
 #include "dt_mobile_crop_geometry_checks.h"
@@ -427,6 +428,7 @@ int main(int argc, char **argv)
   ENGINE_OK(dt_mobile_open(argv[1], &session));
   const int preset_count = dt_wb_presets_count();
   CHECK(preset_count > 0 && dt_wb_preset(0)->make);
+  CHECK(mobile_xtrans_preview_checks());
   /* An outstanding history statement prevents sqlite3_close from freeing
    * the in-memory database when the last document closes. */
   CHECK(sqlite3_next_stmt(dt_database_get(darktable.db), NULL) == NULL);

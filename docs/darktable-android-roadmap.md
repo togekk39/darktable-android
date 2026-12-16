@@ -6,7 +6,7 @@
 - 規劃基準：2026-12-13 專案驗收；開工前必須重新確認最新 `master` 與實際工作分支。
 - 目標：在保留官方 darktable 演算法與桌面建置的前提下，建立穩定、非破壞式、適合手機觸控的原生 Android RAW 編輯器，逐步達成桌面版核心修圖功能對等。
 
-> **目前進度為 B1。** 使用者已回報 A2 實機測試通過。每個子階段獨立建立可審查的 PR，完成驗收後再進入下一階段。未執行的測試不得列為通過，失敗結果須保留。B2 需等同一台實機的 B1 數據。
+> **B1 完整驗收待測，B2 已開始驗證 RAF 預覽最佳化。** 使用者已回報 A2 實機測試通過。每個子階段原則上獨立建立可審查的 PR，完成驗收後再進入下一階段。本次在 #22 一併測試 RAF 候選版本，完整驗收仍需同一台實機的基準與候選版本數據。未執行的測試不得列為通過，失敗結果須保留。
 
 ## 0. PR #15 規劃時的基準與限制
 
@@ -99,7 +99,7 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 
 ### B1 — Benchmark and diagnostics baseline
 
-> **進行中，等待 ARM64 實機數據。** 依 [B1 指令](../android/NATIVE_ENGINE_TESTS.md#phase-b1) 準備已驗證的 devDebug 主程式與測試 APK。用[同一台手機連續量測](../android/NATIVE_ENGINE_TESTS.md#measure-one-phone) GPR、DNG、RAF，將三組結果保存於 `b1.json`。取得完整基準後才選定 B2 的最佳化項目，再以同一台手機量測候選版本並[離線比對](../android/NATIVE_ENGINE_TESTS.md#compare-two-complete-suites-offline)。先前 A2 的操作結果不提供 B1 計時數據。上游維持 `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`。
+> **進行中，等待完整 ARM64 實機數據。** 依 [B1 指令](../android/NATIVE_ENGINE_TESTS.md#phase-b1) 準備已驗證的 devDebug 主程式與測試 APK。用[同一台手機連續量測](../android/NATIVE_ENGINE_TESTS.md#measure-one-phone) GPR、DNG、RAF，將三組結果保存於 `b1.json`。取得完整基準後，以同一台手機量測候選版本並[離線比對](../android/NATIVE_ENGINE_TESTS.md#compare-two-complete-suites-offline)。先前 A2 的操作結果不提供 B1 計時數據。上游維持 `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`。
 
 - 在真實 ARM64 裝置上建立可重複的效能基準，固定 APK、樣本、預覽尺寸、處理模組、裝置溫度／供電與 CPU/OpenCL 狀態。以實際像素數記錄 GPR/DNG/RAW 樣本，涵蓋小、中、大照片。
 - 分別量測 cold/warm startup、首次 RAW preview、參數調整至更新畫面的延遲、Undo/Redo、全解析度 export、peak RSS/PSS、CPU、ANR、記憶體及 cache/disk 使用量。提供多次測試的 p50/p95（樣本數需足以支持解讀），不得使用虛擬模擬器時間作真實效能。
@@ -109,6 +109,8 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 沒有電腦時，可在含引擎的開發版首頁開啟[「RAW 效能測試」](../android/NATIVE_ENGINE_TESTS.md#test-on-the-phone)，按「開始快速測試」後儲存 `b1.json`。快速測試每張樣本執行一次。完整測試每張做 20 組配對才產生百分位數。遇到發熱或記憶體警告時會停止，同一版可從已完成的進度續測。`darktable.android.on-device.v2` 分別標示快速測試與分段結果。冷暖啟動、完整當機與 ANR 紀錄和獨立 APK 查驗仍需外部工具，完整 B1 驗收維持待測。
 
 ### B2 — Optimize measured bottlenecks
+
+先依實機快速測試與原生引擎的分段計時，改善 X-Trans RAF 首次預覽、曝光調整、復原與重做。使用[同機快速測試](../android/NATIVE_ENGINE_TESTS.md#check-raf-preview-speed)確認預覽尺寸、像素摘要、操作耗時及記憶體變化。完整 Phase B 驗收仍待測。
 
 - 只修有量測依據的瓶頸：JNI buffer ownership、重複配置／複製、preview 工作排程、native session lifecycle、取消與過期結果、cache 管理、執行緒與原生記憶體。
 - 預覽採合理尺寸、優先更新可見內容、最新請求優先；適當 coalesce 快速手勢輸入，但保持每次有效手勢的原生 history 語意。匯出仍走全解析度 pipeline，不能用縮圖替代。

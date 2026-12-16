@@ -450,6 +450,27 @@ reference SDK. The resulting APK includes the MIT notice. The Android engine
 continues to use RawSpeed. The first-run HTTPS request is limited to the
 fixed RAF URL. All three files must match their expected sizes and hashes.
 
+### Check RAF preview speed
+
+Compare quick checks on the same cool phone with the same power source.
+In the RAF row, check that `previewWidth`, `previewHeight`, `baseline`,
+`edited` and `exposure` still match. Compare `firstPreview`, `exposure`,
+`undo` and `redo` individually. The first timing includes opening the
+document. A quick check gives one observation per operation. It cannot
+establish p50 or p95.
+
+For a manual check, open an X-Trans RAF with Markesteijn demosaicing.
+Change exposure, undo, then redo. Change the RAW white balance and check
+that the preview changes again. Undo that change and verify the previous
+colors return. Export a full-size PNG and check its dimensions.
+
+The mobile engine can retain one scaled demosaic result per open photo
+up to 64 MiB (about 43 MiB for the 2048 × 1365 fixture preview). It
+checks the prepared sensor samples, sensor pattern, render area, scale,
+tiling and demosaic settings before reuse. A file export discards the
+buffer and runs the full pipeline. Check both the sampled peak and the
+native allocation after closing the photo.
+
 ## Phase B1
 
 Use one dedicated, unlocked physical ARM64 phone (API 26+) and one freshly
