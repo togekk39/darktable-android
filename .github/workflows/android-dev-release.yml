@@ -1,35 +1,29 @@
 name: Android development release
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - "android/**"
-      - "mobile/**"
-      - "src/**"
-      - "CMakeLists.txt"
-      - "cmake/**"
-      - ".gitmodules"
-      - ".github/actions/stage-android-engine/**"
-      - ".github/workflows/android-dev-release.yml"
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_BASE64: {required: false}
+      ANDROID_KEYSTORE_PASSWORD: {required: false}
+      ANDROID_KEY_ALIAS: {required: false}
+      ANDROID_KEY_PASSWORD: {required: false}
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: android-development-release
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  release:
-    if: github.ref == 'refs/heads/master'
+  package:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    outputs:
+      artifact-id: ${{ steps.delivery.outputs.artifact-id }}
+      sha256: ${{ steps.apk.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -65,6 +59,7 @@ jobs:
           ctest --test-dir build/mobile --output-on-failure
 
       - name: Require signing secrets and create temporary keystore
+        if: github.ref == 'refs/heads/master'
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -87,18 +82,30 @@ jobs:
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/dev-release.keystore"
           chmod 600 "$RUNNER_TEMP/dev-release.keystore"
 
-      - name: Lint, unit tests, and signed engine-enabled dev release
+      - name: Lint, unit tests and engine-enabled devRelease APK
         working-directory: android
+        shell: bash
         env:
           DARKTABLE_RUNTIME_STAGE: ${{ steps.engine.outputs.path }}
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/dev-release.keystore
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.ref == 'refs/heads/master' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/master ]]; then
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/dev-release.keystore"
+          else
+            # Gradle detects signing inputs by presence, including empty values
+            unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          fi
           ./gradlew --no-daemon :app:lintDevRelease :app:testDevReleaseUnitTest \
             :app:assembleDevRelease :app:verifyDevReleasePrebuiltRuntimeApk \
             -PdarktableRuntimeStage="$DARKTABLE_RUNTIME_STAGE"
+
+      - name: Remove temporary keystore
+        if: always() && github.ref == 'refs/heads/master'
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/dev-release.keystore"
 
       - name: Verify and collect APK
         id: apk
@@ -124,117 +131,133 @@ jobs:
             exit 1
           fi
           (cd "$(dirname "$output")" && sha256sum "$(basename "$output")") > "$output.sha256"
-          echo "path=$output" >> "$GITHUB_OUTPUT"
-          echo "checksum=$output.sha256" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "$output.sha256")" >> "$GITHUB_OUTPUT"
 
-      - name: Upload development release diagnostics
+      - name: Preserve the verified APK and its checksum
+        id: delivery
         uses: actions/upload-artifact@v4
         with:
-          name: dev-release-${{ github.sha }}
+          name: dev-release-${{ github.sha }}-${{ github.run_attempt }}
           if-no-files-found: error
+          path: dist/dev-release/
+
+      - name: Preserve development release diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-release-diagnostics-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
           path: |
-            ${{ steps.apk.outputs.path }}
-            ${{ steps.apk.outputs.checksum }}
+            ${{ runner.temp }}/darktable-android-engine/logs/
             android/app/build/outputs/mapping/devRelease/**
             android/app/build/outputs/native-debug-symbols/devRelease/**
             android/app/build/reports/**
             android/app/build/test-results/**
             build/mobile/Testing/**
 
-      - name: Preserve engine build diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: android-development-release-${{ github.ref == 'refs/heads/master' && 'master' || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - name: Download this build's verified files
+        uses: actions/download-artifact@v4
         with:
-          name: dev-release-engine-diagnostics-${{ github.sha }}
-          if-no-files-found: ignore
-          path: ${{ runner.temp }}/darktable-android-engine/logs/
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/delivery
 
-      - name: Publish moving development prerelease
+      - name: Publish the APK and verify both direct downloads
+        working-directory: ${{ runner.temp }}/delivery
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          APK_PATH: ${{ steps.apk.outputs.path }}
-          CHECKSUM_PATH: ${{ steps.apk.outputs.checksum }}
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          apk="darktable-android-dev-${GITHUB_SHA:0:7}.apk"
+          checksum="$apk.sha256"
+          test -s "$apk"
+          test -s "$checksum"
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$apk" | cmp - "$checksum"
+          sha256sum --check "$checksum"
 
-          publication_ref=refs/remotes/origin/dev-latest-publication
-          set +e
-          git ls-remote --exit-code --refs origin refs/tags/dev-latest >/dev/null
-          tag_status=$?
-          set -e
-          if (( tag_status == 0 )); then
-            git fetch --no-tags --force origin \
-              refs/tags/dev-latest:"$publication_ref"
-            published_sha=$(git rev-parse "$publication_ref^{commit}")
-            if ! git merge-base --is-ancestor "$published_sha" "$GITHUB_SHA"; then
-              printf 'Skipping stale development release for %s; dev-latest is already at %s.\n' \
-                "$GITHUB_SHA" "$published_sha"
-              exit 0
-            fi
-          elif (( tag_status != 2 )); then
-            printf 'Unable to determine the current dev-latest revision.\n' >&2
-            exit "$tag_status"
+          tag="dev-ci-$GITHUB_RUN_ID"
+          title="Android development build $GITHUB_RUN_NUMBER"
+          signing="This preview uses a temporary test key. It may be incompatible with an existing installation."
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            tag="dev-pr-$PR_NUMBER-$GITHUB_RUN_ID"
+            title="Android development build for PR #$PR_NUMBER"
+          elif [[ "$GITHUB_REF" == refs/heads/master ]]; then
+            tag=dev-latest
+            title="Development Build"
+            signing="Signed with the persistent development key."
           fi
 
-          git tag --force dev-latest "$GITHUB_SHA"
-          git push --force origin refs/tags/dev-latest
-
-          commit_message=$(git log -1 --pretty=%B "$GITHUB_SHA")
-          build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-          notes_file=$(mktemp)
-          trap 'rm -f "$notes_file"' EXIT
+          notes="$RUNNER_TEMP/dev-release.md"
           {
-            printf 'Automated development build from commit `%s`.\n\n' "$GITHUB_SHA"
-            printf 'Includes the photo processing engine for ARM64 devices running Android 8.0 or later.\n\n'
-            printf '**Commit message:**\n\n%s\n\n' "$commit_message"
-            printf '**Built (UTC):** %s\n\n' "$build_time"
-            printf '**Warning:** This is an unstable development build. It may contain incomplete features, regressions, or data-loss bugs.\n'
-          } > "$notes_file"
+            printf 'Download **%s** below for ARM64 Android 8.0 or later. Includes the photo processing engine.\n\n' "$apk"
+            printf 'Built from `%s` by [Android CI](%s/%s/actions/runs/%s).\n\n' \
+              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID"
+            if [[ -n "$PR_NUMBER" ]]; then
+              printf 'Test merge of PR #%s at `%s`.\n\n' "$PR_NUMBER" "$PR_HEAD"
+            fi
+            printf 'SHA-256 `%s`\n\n%s\n\n' "$EXPECTED_SHA256" "$signing"
+            printf 'This development build may contain regressions or data-loss bugs. Keep backups of your originals.\n'
+          } > "$notes"
 
-          if gh release view dev-latest >/dev/null 2>&1; then
-            gh release edit dev-latest --title "Development Build" --notes-file "$notes_file" --prerelease --latest=false --target "$GITHUB_SHA"
+          if metadata=$(gh release view "$tag" --json isPrerelease,isDraft,assets); then
+            jq -e '.isPrerelease and (.isDraft | not)' <<< "$metadata" >/dev/null
+            published=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha')
+            if [[ "$published" != "$GITHUB_SHA" ]]; then
+              [[ "$tag" == dev-latest ]] || { echo "Unexpected target for $tag" >&2; exit 1; }
+              status=$(gh api "repos/$GH_REPO/compare/$published...$GITHUB_SHA" --jq '.status')
+              if [[ "$status" != ahead ]]; then
+                echo "Skipping stale build $GITHUB_SHA. $tag is at $published." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            gh release upload "$tag" "$apk" "$checksum" --clobber
           else
-            gh release create dev-latest --title "Development Build" --notes-file "$notes_file" --prerelease --latest=false --target "$GITHUB_SHA"
+            metadata=''
+            gh release create "$tag" "$apk" "$checksum" --target "$GITHUB_SHA" \
+              --title "$title" --notes-file "$notes" --prerelease --latest=false
           fi
 
-          apk_name=$(basename "$APK_PATH")
-          checksum_name=$(basename "$CHECKSUM_PATH")
-          mapfile -t published_assets < <(gh release view dev-latest --json assets --jq '.assets[].name')
-          asset_exists() {
-            local wanted=$1
-            local existing
-            for existing in "${published_assets[@]}"; do
-              [[ "$existing" == "$wanted" ]] && return 0
-            done
-            return 1
-          }
-          for path in "$APK_PATH" "$CHECKSUM_PATH"; do
-            name=$(basename "$path")
-            if ! asset_exists "$name"; then
-              gh release upload dev-latest "$path"
-            fi
-          done
+          verified=$(mktemp -d)
+          gh release download "$tag" --dir "$verified" --pattern "$apk" --pattern "$checksum"
+          cmp "$apk" "$verified/$apk"
+          cmp "$checksum" "$verified/$checksum"
 
-          mapfile -t published_assets < <(gh release view dev-latest --json assets --jq '.assets[].name')
-          for name in "$apk_name" "$checksum_name"; do
-            if ! asset_exists "$name"; then
-              printf 'Required release asset was not published: %s\n' "$name" >&2
-              exit 1
+          if [[ -n "$metadata" ]]; then
+            if [[ "$published" != "$GITHUB_SHA" ]]; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev-latest" \
+                -f sha="$GITHUB_SHA" -F force=true >/dev/null
             fi
-          done
+            gh release edit "$tag" --title "$title" --notes-file "$notes" \
+              --prerelease --latest=false --target "$GITHUB_SHA"
+          fi
+          [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha')" == "$GITHUB_SHA" ]]
 
-          for asset in "${published_assets[@]}"; do
-            if [[ "$asset" != "$apk_name" && "$asset" != "$checksum_name" &&
-                  ( "$asset" == *.apk || "$asset" == *.sha256 ) ]]; then
-              gh release delete-asset dev-latest "$asset" --yes
-            fi
-          done
-
-      - name: Remove temporary keystore
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/dev-release.keystore"
+          # retire only older editor APKs after both new downloads and the tag have been verified
+          if [[ "$tag" == dev-latest && -n "$metadata" ]]; then
+            while IFS= read -r old; do
+              if [[ "$old" =~ ^darktable-android-dev-[0-9a-f]+\.apk(\.sha256)?$ && "$old" != "$apk" && "$old" != "$checksum" ]]; then
+                gh release delete-asset "$tag" "$old" --yes
+              fi
+            done < <(jq -r '.assets[].name' <<< "$metadata")
+          fi
+          url="$GITHUB_SERVER_URL/$GH_REPO/releases"
+          {
+            echo "### [Android development release]($url/tag/$tag)"
+            echo "[Download APK]($url/download/$tag/$apk) · [SHA-256]($url/download/$tag/$checksum)"
+          } >> "$GITHUB_STEP_SUMMARY"
