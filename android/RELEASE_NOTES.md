@@ -3,6 +3,10 @@
 
 ## Unreleased
 
+- Development builds can run a RAW performance test from the empty editor
+  and save the results as `b1.json` without a computer. The first run
+  downloads a 31 MB test image from GitHub.
+
 - Fixed a color shift between the first scaled PNG preview and later
   previews of the same photo.
 - Canceling an export keeps the photo open with its edits and Undo history.
