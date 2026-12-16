@@ -1,0 +1,42 @@
+--- a/src/iop/demosaic.c
++++ b/src/iop/demosaic.c
+@@ -39,2 +39,3 @@
+ #include "develop/tiling.h"
++#include "imageio/xtrans_preview.h"
+ #include "gui/accelerators.h"
+@@ -984,1 +985,23 @@
++  dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
++  dt_mobile_xtrans_key_t key;
++  if(cache && is_xtrans && !true_monochrome && !is_4bayer && !direct && !run_fast && no_masking
++     && !dual && !do_capture && !pipe->want_detail_mask && !_gain_map(self, piece)
++     && (method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
++     && dt_mobile_xtrans_bytes(roi_out))
++  {
++    key.input = *roi_in;
++    key.output = *roi_out;
++    key.method = method;
++    key.smoothing = d->color_smoothing;
++    key.tile_height = tile_height;
++    key.overlap = overlap;
++    memcpy(key.pattern, xtrans, sizeof(key.pattern));
++    dt_mobile_xtrans_digest(&key, in);
++    if(dt_mobile_xtrans_restore(cache, &key, o)) return;
++  }
++  else if(cache)
++  {
++    g_clear_pointer(&cache->pixels, g_free);
++    cache = NULL;
++  }
+   float *out = direct ? (float *)o : dt_iop_image_alloc(width, height, 4);
+@@ -1074,3 +1097,6 @@
+         else if(method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
+-          xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters);
++        {
++          if(!xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters))
++            cache = NULL;
++        }
+         else
+@@ -1130,2 +1156,3 @@
+     dt_free_align(out);
++    if(cache) dt_mobile_xtrans_store(cache, &key, o);
+   }

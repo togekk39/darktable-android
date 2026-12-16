@@ -1,0 +1,79 @@
+--- a/src/iop/demosaicing/xtrans.c
++++ b/src/iop/demosaicing/xtrans.c
+@@ -46,3 +46,3 @@
+ */
+-static void xtrans_markesteijn_interpolate(float *out,
++static gboolean xtrans_markesteijn_interpolate(float *out,
+                                            const float *const in,
+@@ -71,3 +71,3 @@
+     dt_print(DT_DEBUG_ALWAYS, "[demosaic] not able to allocate Markesteijn buffers");
+-    return;
++    return FALSE;
+   }
+@@ -103,3 +103,4 @@
+   const int pad_tile = (passes == 1) ? 12 : 17;
+-  DT_OMP_FOR()
++  // distribute independent tile rows across fast and slow CPU cores
++  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 1) num_threads(darktable.num_openmp_threads))
+   // step through TSxTS cells of image, each tile overlapping the
+@@ -450,5 +451,8 @@
+       /* Build homogeneity maps from the derivatives:                   */
+-      memset(homo, 0, sizeof(uint8_t) * ndir * TS * TS);
+       const int pad_homo = (passes == 1) ? 10 : 15;
++      // keep the original threshold arithmetic, then count neighbors across
++      // contiguous columns of one direction at a time
+       for(int row = pad_homo; row < mrow - pad_homo; row++)
++      {
++        float threshold[TS];
+         for(int col = pad_homo; col < mcol - pad_homo; col++)
+@@ -458,7 +462,13 @@
+             if(tr > drv[d][row][col]) tr = drv[d][row][col];
+-          tr = fmaxf(8.0f * tr, HOMOGENITY_EPS);
+-          for(unsigned d = 0; d < ndir; ++d)
++          threshold[col] = fmaxf(8.0f * tr, HOMOGENITY_EPS);
++        }
++        for(unsigned d = 0; d < ndir; ++d)
++          for(int col = pad_homo; col < mcol - pad_homo; col++)
++          {
++            int count = 0;
+             for(int v = -1; v <= 1; v++)
+               for(int h = -1; h <= 1; h++)
+-                homo[d][row][col] += ((drv[d][row + v][col + h] <= tr) ? 1 : 0);
+-        }
++                count += drv[d][row + v][col + h] <= threshold[col];
++            homo[d][row][col] = count;
++          }
++      }
+@@ -469,14 +479,16 @@
+         {
+-          // start before first column where homo[d][row][col+2] != 0,
+-          // so can know v5sum and homosum[d][row][col] will be 0
+-          int col = pad_tile-5;
+-          uint8_t v5sum[5] = { 0 };
+-          homosum[d][row][col] = 0;
+-          // calculate by rolling through column sums
+-          for(col++; col < mcol - pad_tile; col++)
+-          {
+-            uint8_t colsum = 0;
+-            for(int v = -2; v <= 2; v++) colsum += homo[d][row + v][col + 2];
+-            homosum[d][row][col] = homosum[d][row][col - 1] - v5sum[col % 5] + colsum;
+-            v5sum[col % 5] = colsum;
++          // each count is at most 9. Both sums fit in a byte, and adjacent
++          // columns can be computed independently without a rolling dependency
++          uint8_t vertical[TS];
++          for(int col = pad_tile - 2; col < mcol - pad_tile + 2; col++)
++          {
++            int sum = 0;
++            for(int v = -2; v <= 2; v++) sum += homo[d][row + v][col];
++            vertical[col] = sum;
++          }
++          for(int col = pad_tile; col < mcol - pad_tile; col++)
++          {
++            int sum = 0;
++            for(int h = -2; h <= 2; h++) sum += vertical[col + h];
++            homosum[d][row][col] = sum;
+           }
+@@ -519,2 +531,3 @@
+   _vng_lininterpolate(out, in, width, height, filters, xtrans, pad_tile);
++  return TRUE;
+ }

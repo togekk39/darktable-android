@@ -21,6 +21,7 @@ void dt_imageio_preview_cancel(dt_imageio_preview_cancel_t *cancel)
 void dt_imageio_preview_cancel_free(dt_imageio_preview_cancel_t *cancel)
 {
   if(!cancel) return;
+  g_free(cancel->xtrans_preview.pixels);
   g_mutex_clear(&cancel->mutex);
   g_free(cancel);
 }
@@ -47,6 +48,8 @@ gboolean dt_imageio_export_to_file_with_options(const dt_imgid_t imgid,
                                   dt_export_metadata_t *metadata,
                                   dt_imageio_preview_cancel_t *cancel)
 {
+  /* a full-size export needs its own buffers and cannot use the preview */
+  if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
   if(!strcmp(format->mime(format_params), "x-copy"))
     return dt_imageio_export(imgid, filename, format, format_params,
                              TRUE, FALSE, FALSE, 1.0, copy_metadata, FALSE,
@@ -81,7 +84,11 @@ gboolean dt_imageio_preview_to_memory(const dt_imgid_t imgid,
   dat.head.height = max_height;
   dat.bpp = 8;
   dat.buf = dt_alloc_aligned(sizeof(uint32_t) * max_width * max_height);
-  if(!dat.buf) return TRUE;
+  if(!dat.buf)
+  {
+    if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
+    return TRUE;
+  }
 
   dt_imageio_module_format_t format = { 0 };
   format.mime = _preview_mime;
@@ -94,6 +101,7 @@ gboolean dt_imageio_preview_to_memory(const dt_imgid_t imgid,
      DT_COLORSPACE_DISPLAY, NULL, DT_INTENT_LAST, NULL, NULL, 1, 1, NULL, -1, cancel);
   if(failed || !dat.width || !dat.height)
   {
+    if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
     dt_free_align(dat.buf);
     return TRUE;
   }
@@ -102,6 +110,7 @@ gboolean dt_imageio_preview_to_memory(const dt_imgid_t imgid,
   uint8_t *result = malloc(bytes);
   if(!result)
   {
+    if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
     dt_free_align(dat.buf);
     return TRUE;
   }

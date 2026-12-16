@@ -373,6 +373,104 @@ the editor to `Empty`. Runtime tooling passed 56 tests, source assembly passed
 17 and the standalone host suites passed 9 CTest cases. The Android
 instrumentation APK was built. That local run had no attached phone.
 
+## Test on the phone
+
+1. Install the [engine-enabled development APK](README.md#download-a-development-apk)
+   on an unlocked physical ARM64 Android 8.0 or newer phone. A temporary PR
+   signing key may conflict with an installed development build. Keep your
+   existing data safe if Android refuses the update.
+2. Open the app with no photo selected. Tap **RAW performance test** and
+   **Start quick check**. In Traditional Chinese, use **RAW 效能測試** then
+   **開始快速測試**.
+   The first run needs a network connection to fetch a 31 MB RAF from the
+   pinned darktable-tests revision on GitHub. A verified copy stays in
+   the app cache until Android or the user clears it. No photo picker,
+   computer, ADB, root access or USB debugging is needed.
+3. Keep the screen open with the same power source. The quick check runs
+   one sampled workflow per input, three full-resolution PNG exports in
+   total. Each workflow checks the source and cached hashes, preview
+   changes, exact undo/redo, PNG dimensions and sampled decoding. The app
+   deletes each temporary PNG. Quick measurements include sampling overhead.
+4. Tap **Save b1.json** and choose a destination in the system file picker.
+   The app sends no results to a server. Save the latest report before
+   starting a new run. **New full test** is optional. It can heat the
+   phone considerably. It runs one warmup and 20 alternating pairs per
+   sample (123 exports in an uninterrupted run).
+
+### Interruptions and recovery
+
+The test checks power, battery health, Android thermal status (API 29+)
+and system low memory at workflow boundaries and every two seconds during
+processing. Moderate or higher thermal status or a battery overheat signal
+stops the run. Cancellation can take time while native code returns.
+Before starting another workflow it also stops if the native heap is at
+least 1 GiB or a quarter of total RAM, whichever is lower. This precaution
+applies between sessions so a temporary peak during export can subside.
+
+After an interruption, save the report. Let the phone cool and restore the
+same power source. For a memory stop, let the app process restart first.
+Choose **Resume** to keep completed work on the same APK and device.
+The app resumes its private checkpoint, never an imported file. A partial
+pair is discarded and retried. Full runs warm up again on the unfinished
+sample. Starting a new test replaces the checkpoint. Older v1 reports
+stay readable but cannot be resumed. Incomplete, segmented and quick
+results are useful for diagnosis only.
+
+### Reading the on-device report
+
+The `darktable.android.on-device.v2` report records the APK digest, model,
+Android API, ABI, page size, power source and battery temperature in tenths
+of a degree Celsius. Each entry in `benchmarks` includes the fixture digest,
+preview hashes, enabled module digest, full dimensions and trials. Quick
+checks have one diagnostics row per sample. Only a full set of 20 pairs
+has nearest-rank p50/p95 summaries. Each trial identifies its segment.
+Operation times end at the draw of the updated benchmark preview. The
+screen shows single or control timings in milliseconds
+and sampled peak PSS in MiB. The JSON keeps wall times in nanoseconds,
+process CPU in milliseconds, RSS and PSS in KiB, and heap and disk sizes
+in bytes. RSS is a process-wide high-water mark. Sampling can miss peaks
+between 250 ms readings. Compare `nativeBeforeOpenBytes` and
+`nativeAfterCloseBytes` with the sampled peak. Android thermal status
+uses -1 when unavailable. A safety stop includes a `stopReading`.
+After unexpected process loss on API 30+, `exitReason` may give the
+matching Android exit category. The report excludes traces and logs.
+
+Compare reports from this mode using the same physical phone and conditions.
+Sessions reopen within the same app process. Cold and warm activity starts,
+system crash and ANR logs, and independent package verification require an
+external runner. Even on success, `package` stays `NOT AUDITED` so the
+[external comparison](#compare-two-complete-suites-offline) rejects these
+reports. A complete phone report is useful for investigating editing costs
+while the full Phase B gate remains pending.
+
+The dev flavor alone includes the test activity, private provider and Internet
+permission. Its [A1 build](#build-and-verify-both-apks) uses host CMake, a C++
+compiler and Python to generate the two GoPro resources with the pinned
+reference SDK. The resulting APK includes the MIT notice. The Android engine
+continues to use RawSpeed. The first-run HTTPS request is limited to the
+fixed RAF URL. All three files must match their expected sizes and hashes.
+
+### Check RAF preview speed
+
+Compare quick checks on the same cool phone with the same power source.
+In the RAF row, check that `previewWidth`, `previewHeight`, `baseline`,
+`edited` and `exposure` still match. Compare `firstPreview`, `exposure`,
+`undo` and `redo` individually. The first timing includes opening the
+document. A quick check gives one observation per operation. It cannot
+establish p50 or p95.
+
+For a manual check, open an X-Trans RAF with Markesteijn demosaicing.
+Change exposure, undo, then redo. Change the RAW white balance and check
+that the preview changes again. Undo that change and verify the previous
+colors return. Export a full-size PNG and check its dimensions.
+
+The mobile engine can retain one scaled demosaic result per open photo
+up to 64 MiB (about 43 MiB for the 2048 × 1365 fixture preview). It
+checks the prepared sensor samples, sensor pattern, render area, scale,
+tiling and demosaic settings before reuse. A file export discards the
+buffer and runs the full pipeline. Check both the sampled peak and the
+native allocation after closing the photo.
+
 ## Phase B1
 
 Use one dedicated, unlocked physical ARM64 phone (API 26+) and one freshly
@@ -481,7 +579,7 @@ For a single input, the original command still produces a standalone report.
   the private copy. `exposure` adds 1 EV to the original value. Undo and redo
   must restore the exact corresponding pixels and history positions. The
   preview limit is 2048 x 2048. `export` writes a full-size PNG at quality 95
-  through a private debug-only provider. The test checks its decoded bounds,
+  through a private dev-flavor provider. The test checks its decoded bounds,
   a sampled decode and the hashes of the input and cached source.
 - Operation times run from the editor command through the Compose draw of the
   updated state, in ns, with elapsed process CPU in ms. Touch dispatch, display
