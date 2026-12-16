@@ -348,10 +348,6 @@ static int editor_actions_roundtrip(dt_mobile_session *session, const char *oper
   fprintf(stderr, "editor actions roundtrip: %s: %s\n", #call, dt_mobile_last_error(session)); goto finished; } } while(0)
   EDITOR_ROUNDTRIP_OK(dt_mobile_modules(session, &before));
   EDITOR_ROUNDTRIP_OK(dt_mobile_history(session, &history));
-  /* Match the existing RGB fixture's readiness render before comparing
-   * successive original-pixelpipe frames byte for byte. */
-  EDITOR_ROUNDTRIP_OK(dt_mobile_render_preview(session, 96, 96, &reference, &width, &height));
-  dt_mobile_free_buffer(reference); reference = NULL;
   EDITOR_ROUNDTRIP_OK(dt_mobile_render_preview(session, 96, 96, &reference, &width, &height));
   EDITOR_ROUNDTRIP_OK(dt_mobile_set_parameter(session, operation, parameter, value));
   applied = 1;

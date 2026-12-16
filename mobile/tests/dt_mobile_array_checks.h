@@ -77,10 +77,6 @@ static int mobile_array_checks(dt_mobile_session *session)
   dt_mobile_free_buffer(history); history = NULL;
   dt_mobile_free_buffer(rejected_history); rejected_history = NULL;
 
-  /* Actual RGB-level pixels, exact undo and redo; prime existing first-pass
-   * behavior before collecting the baseline as other native regressions do. */
-  ARRAY_OK(dt_mobile_render_preview(session, 96, 96, &restored, &other_width, &other_height));
-  dt_mobile_free_buffer(restored); restored = NULL;
   ARRAY_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
   ARRAY_OK(dt_mobile_set_parameter(session, "rgblevels", "levels[0][0]", 0.1));
   ARRAY_OK(dt_mobile_render_preview(session, 96, 96, &after, &other_width, &other_height));

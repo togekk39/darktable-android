@@ -132,9 +132,6 @@ static int mobile_extended_controls_checks(dt_mobile_session *session)
   {
     fprintf(stderr, "extended controls: original pixel processing %s.%s\n", pixels[index].operation, pixels[index].name);
     EXT_OK(dt_mobile_set_parameter(session, pixels[index].operation, pixels[index].name, pixels[index].original));
-    /* Prime the unchanged pixelpipe once, then retain the stable baseline. */
-    EXT_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
-    dt_mobile_free_buffer(before); before = NULL;
     EXT_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
     EXT_OK(dt_mobile_modules(session, &baseline));
     EXT_OK(dt_mobile_set_parameter(session, pixels[index].operation, pixels[index].name, pixels[index].edited));

@@ -59,7 +59,21 @@
    }
  
    const int final_history_end = history_end == -1 ? dev.history_end : history_end;
-@@ -1338,6 +1350,12 @@
+@@ -1237,6 +1249,13 @@
+                              buf.width, buf.height, buf.iscale);
+   dt_dev_pixelpipe_create_nodes(&pipe, &dev);
+   dt_dev_pixelpipe_synch_all(&pipe, &dev);
++  if(cancel && display_byteorder)
++  {
++    // colorin may have updated the cache after dev took its snapshot (common/iop_profile.c:792)
++    const dt_image_t *current = dt_image_cache_get(imgid, 'r');
++    dev.image_storage.colorspace = current->colorspace;
++    dt_image_cache_read_release(current);
++  }
+ 
+   if(darktable.unmuted & DT_DEBUG_IMAGEIO)
+   {
+@@ -1338,6 +1357,12 @@
  
    const int processed_width = floor(scale * pipe.processed_width);
    const int processed_height = floor(scale * pipe.processed_height);
@@ -72,7 +86,7 @@
    if(scale == max_possible_scale && !thumbnail_export)
      dt_control_log(_("export reduced to %dx%d because of memory restrictions"),
              processed_width, processed_height);
-@@ -1515,6 +1533,12 @@
+@@ -1515,6 +1540,12 @@
      // no need to cancel the export if this fail
    }
  
@@ -85,7 +99,7 @@
    dt_dev_pixelpipe_cleanup(&pipe);
    dt_dev_cleanup(&dev);
    dt_mipmap_cache_release(&buf);
-@@ -1553,6 +1577,12 @@
+@@ -1553,6 +1584,12 @@
    return FALSE; // success
  
  error:
@@ -98,7 +112,7 @@
    dt_dev_pixelpipe_cleanup(&pipe);
  error_early:
    dt_dev_cleanup(&dev);
-@@ -1563,6 +1593,8 @@
+@@ -1563,6 +1600,8 @@
    return TRUE;
  }
  
@@ -107,7 +121,7 @@
  
  // fallback read method in case file could not be opened yet.
  // use GraphicsMagick (if supported) to read exotic LDRs
-@@ -1812,6 +1844,8 @@
+@@ -1812,6 +1851,8 @@
    *max_fall = npixels ? (float)(sum / (double)npixels) : 0.0f;
  }
  

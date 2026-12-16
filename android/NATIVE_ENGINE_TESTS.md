@@ -257,6 +257,12 @@ a single cause for the previous PR's timeout or predict hardware performance.
 
 ## Phase A2
 
+**PASS on a physical device, as reported by the user after
+[PR #18](https://github.com/togekk39/darktable-android/pull/18).** The report
+did not specify the tested APK hash, device, API, page size or individual
+checklist results. The local build record below predates this confirmation.
+Use [B1](#phase-b1) for performance measurements.
+
 Use a dedicated physical ARM64 phone running Android API 26 or later. Keep
 the screen unlocked and authorize USB debugging. Use the A1 environment,
 verified runtime stage and [pinned GoPro Fusion fixture](#run-on-arm64-android).
@@ -320,7 +326,7 @@ stability and unexpected native exceptions on the phone as well. The report
 excludes raw logs, photos and device serials. The test folder stays on the
 phone for inspection.
 
-### A2 local validation
+### A2 local validation before the phone test
 
 **BLOCKED — Android execution.** Base `c77a3b1b1d6225bac31caee30093a8f68fbdd7de`
 ([PR #17](https://github.com/togekk39/darktable-android/pull/17)) plus local
@@ -365,7 +371,191 @@ streams to exercise cancellation, replacement, cleanup and write errors.
 Before the fix, canceling during encoding discarded the session and returned
 the editor to `Empty`. Runtime tooling passed 56 tests, source assembly passed
 17 and the standalone host suites passed 9 CTest cases. The Android
-instrumentation APK was built. Execution on hardware remains pending.
+instrumentation APK was built. That local run had no attached phone.
+
+## Phase B1
+
+Use one dedicated, unlocked physical ARM64 phone (API 26+) and one freshly
+built pair from [A1](#build-and-verify-both-apks). Keep its shell variables
+`work`, `pair` and `DT_MOBILE_ENGINE_BUILD`. The benchmark uses the real
+Release CPU engine with OpenCL off inside `devDebug`. Rebuild the engine
+after changing mobile patches. Keep the same APK hashes, phone, OS, battery
+temperature band, power source, power mode, orientation, brightness and
+background load for all comparisons. Record room temperature and cooling
+conditions separately. Battery temperature is a proxy for device temperature.
+Do not use an emulator, simulated battery readings or fixed virtual clocks.
+
+The runner installs both APKs with `-r -t` and repeatedly stops the development
+app. Use a test profile without pending edits. An installed release with a
+different signing certificate will block installation. The runner never
+uninstalls the app or clears user data. It removes its private input copy
+and each temporary export. The editor retains its normal source cache.
+
+### Reproduce the three fixtures
+
+The full-size dimensions below are decoded PNG outputs from the host engine.
+The DNG is full-resolution Bayer data decoded by the pinned host reference
+SDK from HERO7 `GOPR9231.GPR`. The phone opens that DNG directly. Fusion uses
+the original GPR. The RAF is from the repository's pinned integration corpus.
+
+| Input | Full size | Pixels | Host preview |
+| --- | --- | ---: | --- |
+| Fusion GPR | 3104 x 3000 | 9,312,000 | 2048 x 1979 |
+| HERO7 DNG | 4000 x 3000 | 12,000,000 | 2048 x 1536 |
+| X-Trans IV RAF | 6240 x 4160 | 25,958,400 | 2048 x 1365 |
+
+From the repository root in the A1 shell, prepare the reference SDK in a
+separate host build. The Android engine does not link this SDK.
+
+```bash
+git submodule update --init -- src/tests/integration
+ref="$work/gpr-reference"
+cmake -S mobile -B "$ref" -DCMAKE_BUILD_TYPE=Release -DDT_MOBILE_WITH_GPR_SDK=ON
+cmake --build "$ref" --target dt_mobile_gpr --parallel 2
+samples="$ref/_deps/dt_gpr_source-src/data/samples"
+echo "0c2003137feb0ca7c9a8adf6cd832bc8fba7ff1b89cf5d77822b22558b9a20fe  $samples/HERO7/GOPR9231.GPR" | sha256sum -c -
+python3 - "$ref" "$work" <<'PY'
+import ctypes as c
+import os
+from pathlib import Path
+import sys
+build, work = map(Path, sys.argv[1:])
+source = build / "_deps/dt_gpr_source-src/data/samples/HERO7/GOPR9231.GPR"
+sdk = c.CDLL(str(build / "libdt_mobile_gpr.so"))
+sdk.dt_mobile_gpr_prepare.argtypes = [c.c_char_p, c.c_char_p, c.POINTER(c.c_char_p), c.c_char_p, c.c_size_t]
+temporary, error = c.c_char_p(), c.create_string_buffer(512)
+if sdk.dt_mobile_gpr_prepare(bytes(source), bytes(work), c.byref(temporary), error, len(error)):
+    raise SystemExit(error.value)
+try:
+    os.link(temporary.value, work / "hero7.dng")
+finally:
+    sdk.dt_mobile_gpr_cleanup(temporary)
+PY
+```
+
+### Measure one phone
+
+Choose the battery limits in tenths of a degree Celsius before the first
+trial. Use the same limits for all runs. Stabilize the phone between fixtures.
+Each invocation needs a new report path.
+
+```bash
+adb devices -l
+read -rp 'Physical phone serial > ' SERIAL
+adb -s "$SERIAL" shell dumpsys battery
+read -rp 'Minimum and maximum battery temperature in tenths of a degree C > ' LOW HIGH
+bench=(python3 mobile/tools/test-android-engine.py "${pair[@]}" --serial "$SERIAL"
+       --battery-range "$LOW" "$HIGH" --iterations 20 --diagnostics)
+"${bench[@]}" --benchmark "$samples/Fusion/GPBK7066.GPR" 3104 3000 \
+  c03eccdc334dc5b35cf6385799b219f4c9a0bc18ccbe70fe433237d98f352247 --report "$work/b1-gpr.json"
+"${bench[@]}" --benchmark "$work/hero7.dng" 4000 3000 \
+  d97c8abefea87ed522f9d5d723632685daf1708e5722ae92facbeab4f2032a51 --report "$work/b1-dng.json"
+"${bench[@]}" --benchmark src/tests/integration/images/xtransIV.raf 6240 4160 \
+  53c4f64a9bb9d25eec1919721f5b4d8dfd9c7d7d3fe7b726a31888f74b209cd9 --report "$work/b1-raf.json"
+```
+
+- The runner verifies both installed APK hashes before and after the batch.
+  One untimed setup workflow extracts runtime assets and populates the source
+  cache. The first preview of **every** session is checked, including setup.
+- `startup` uses Android's `am start -W` TotalTime in ms. Cold starts force-stop
+  the package. Warm starts recreate the activity with the same PID. The runner
+  checks LaunchState when available. This measures activity launch with
+  existing app data. It excludes fresh-install extraction and RAW opening.
+- Each instrumentation invocation starts a new editor process and waits for
+  runtime initialization. `firstPreview` starts at content URI import, including
+  the private copy. `exposure` adds 1 EV to the original value. Undo and redo
+  must restore the exact corresponding pixels and history positions. The
+  preview limit is 2048 x 2048. `export` writes a full-size PNG at quality 95
+  through a private debug-only provider. The test checks its decoded bounds,
+  a sampled decode and the hashes of the input and cached source.
+- Operation times run from the editor command through the Compose draw of the
+  updated state, in ns, with elapsed process CPU in ms. Touch dispatch, display
+  scanout and external document-provider latency are outside these intervals.
+  `workflow` includes the preview checks and optional resource collection.
+- Omit `--diagnostics` for controls only. With diagnostics, each trial runs both
+  modes, alternating their order. The test retains only a count and sampled
+  maxima for PSS (KiB) and native heap allocation (bytes) at 250 ms intervals.
+  Brief peaks can be missed. RSS is the process high-water mark in KiB.
+  Cache size and available storage are snapshots in bytes before and after
+  the workflow, while the output still exists.
+- The summary uses nearest-rank p50/p95 for 20–100 trials per mode. At 20,
+  p95 is the second highest observation. Increase the count for noisy tails.
+  `pairedOverhead` summarizes each sampled run minus its paired control.
+  It estimates the added diagnostics cost, including noise and possible negative
+  differences. Both modes include the test harness and timing probes.
+- Temperature excursions, power changes, unexpected pixels or modules, failed
+  tests, or app crash/ANR events prevent a complete summary. Event counts
+  cover the retained Android events buffer. Review any device alerts separately.
+  Reports contain hashes, device model and numeric results. They omit serials,
+  private filenames, image contents and raw logs. Keep fixture hashes private
+  when substituting personal files.
+
+### First PNG preview
+
+On `a445b6f0fe546a6f85d08a8d8fe04de6578cfde5`, a fresh session rendered
+`data/pixmaps/256x256/darktable.png` (SHA-256
+`eb32e16477010280d8cdddd880e50c76fcd0dac877264e1744a9269d8f3f0db3`)
+ten times at 96 x 96 without edits. Frame 1 differed from frames 2–10 by
+up to 80 levels in RGB. Alpha was unchanged. The new host regression failed
+on its first byte comparison before the fix.
+
+During node synchronization, `colorin` can update the cached input color
+space (`src/common/iop_profile.c:779–794`) after the development snapshot
+was taken. Scaling reads the snapshot (`src/develop/pixelpipe_hb.c:2486`).
+Tracing showed gamma correction only on frames 2–10. The isolated mobile
+image I/O patch now refreshes this field immediately after synchronization.
+It leaves the scaler, profile math and full-size export unchanged.
+
+| Host Release preview | SHA-256 of opaque BGRA bytes |
+| --- | --- |
+| Original frame 1 | `026efba94e5bf1a34235fa93f54877c85888db715d5590a36ae0dead01f4cd11` |
+| Original frames 2–10 and fixed frames 1–10 | `25d4729d38720eafed26e8c1393cff17b7cc7125dad29ea10cf568ec1873aa8c` |
+
+A separate Debug probe also returned the same hash on all ten frames.
+The host test now compares the first two previews immediately after open.
+The Android color-controls test checks the same condition at 16 x 12 before
+editing its 32 x 24 fixture. Neither test discards the first render.
+
+### B1 local verification
+
+**BLOCKED for phone measurements.** The checkout used the PR #18 merge
+`a445b6f0fe546a6f85d08a8d8fe04de6578cfde5` plus the B1 changes, with the
+upstream lock unchanged at `932be3daa01f0d1bb765bcf2bb868acfcb995fb7`.
+`adb devices -l` listed no devices and `adb -d get-serialno` returned
+`error: no devices found`. No B1 phone API, page size, startup, edit latency,
+memory, overhead or stability results are available. Keep B2 pending until
+all three physical reports are available.
+
+The host Release engine opened all three fixtures, changed exposure by
++1 EV, restored both preview hashes exactly with undo and redo, and exported
+the full-size PNGs shown above. Input SHA-256 values were unchanged. Two
+independent conversions and the standalone SDK command above produced the
+same HERO7 DNG hash. The host and Android tests hash different pixel layouts.
+Compare hashes within a run.
+
+| Local check | Result |
+| --- | --- |
+| `python3 -B -m unittest discover -s mobile/dependencies/tests` | 62 passed, including synthetic ADB and report failures |
+| `python3 -B -m unittest discover -s mobile/tests -p test_source_assembly.py` | 17 passed |
+| [Android CI](../.github/workflows/android-ci.yml) standalone API, introspection, module layout and sidecar suites | 9 passed |
+| `ctest --test-dir "$build" -R '^dt_mobile_' --output-on-failure` with the CI host configuration, Lensfun data and `OMP_WAIT_POLICY=PASSIVE` | Debug and Release each passed 27 tests |
+| [Android Gradle checks](#a2-local-validation-before-the-phone-test) with the B1 runtime | Both variants passed 205 JVM tests each, zero skips, zero lint errors and 19 warnings each |
+
+The [A1 commands](#build-and-verify-both-apks) built the CPU engine from
+the same reviewed source view as the host tests. The Android build used
+NDK 27.2.12479018, `arm64-v8a`, API 26 and Release with OpenCL disabled.
+Native version `a445b6f0fe-dirty` includes the local PNG change. Both main
+APKs matched the staged bytes for 115 engine libraries and 830 assets.
+The package audit verified 31 JNI methods, the module symbols and 16 KiB
+alignment. All three APKs used the same local debug certificate. Only
+devDebug contained the private benchmark provider. The instrumentation
+APK contains the benchmark class. Device execution remains pending.
+
+| B1 APK | SHA-256 |
+| --- | --- |
+| devDebug | `b1c53f43f5faefad5877254f72289f12d5e89246617eab96e970b81d1d5c91d2` |
+| devDebugAndroidTest | `e7f3a8fb3654dbcbf61fd5328c5306a92406bf8f1ca9ee6da2eb022503fb380a` |
+| devRelease | `bc7d88aa8590e96969dc78b99eb4d49374731c84ef3cdb05b69104d99ab88e9b` |
 
 ## Earlier expanded editor controls validation
 
@@ -635,9 +825,9 @@ Run them together with the existing three `ModuleControlsTest` methods:
 generated 32x24 RGB PNG. It checks the screenshot's tone-mapping contrast/spatial
 extent, vignette pixel changes and strict undo/redo, native enums and booleans,
 exact nested paths, narrower safe domains, desktop slider extents, original
-default resets and unchanged source hashes. Its eleven preview calls include
-an explicit readiness pass and a byte-identical repeatability check. Other new
-controls use native metadata/setter/history round trips; their pixel algorithms
+default resets and unchanged source hashes. It requires two byte-identical previews
+without a discarded readiness pass. Other new controls use native metadata,
+setter and history round trips. Their pixel algorithms
 are covered separately by the host fixture and are not all rendered here.
 
 ```sh
@@ -689,8 +879,8 @@ JNI plus the original `colisa` and `colorize` modules. Set
 `-e requireColorControls true` so a missing engine is a failure. It verifies all
 seven fields, native bounds, private-version rejection, native-to-Kotlin control
 discovery and initial selection, pixel changes, exact undo/redo and source hashes.
-The previews include explicit priming and a strict repeatability check.
-The existing first-render observation on a host PNG is tracked in PORTING_STATUS.
+The first two 16x12 downsampled previews must agree before any edit.
+See the [first-frame regression](#first-png-preview) for the host result.
 The A1 test also exercises exposure, export and reopen.
 
 ```sh

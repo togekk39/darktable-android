@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Fixed a color shift between the first scaled PNG preview and later
+  previews of the same photo.
 - Canceling an export keeps the photo open with its edits and Undo history.
   If the encoder or storage provider is busy, cancellation may take a moment.
 - The editor now uses darktable `932be3daa0` and its updated RawSpeed decoder.

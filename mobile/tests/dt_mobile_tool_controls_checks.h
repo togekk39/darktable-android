@@ -155,11 +155,6 @@ static int mobile_tool_controls_checks(dt_mobile_session *session)
   fprintf(stderr, "tool controls:%d: check failed: %s\n", __LINE__, #condition); goto finished; } } while(0)
 #define TOOL_OK(call) do { if((call) != DT_MOBILE_OK) { \
   fprintf(stderr, "tool controls: %s: %s\n", #call, dt_mobile_last_error(session)); goto finished; } } while(0)
-  /* Retain the separately documented first-PNG-preview observation: warm the
-   * unchanged pipeline explicitly, then require exact stable baseline bytes. */
-  TOOL_OK(dt_mobile_render_preview(session, 96, 96, &restored, &other_width, &other_height));
-  TOOL_CHECK(restored && other_width > 0 && other_height > 0);
-  dt_mobile_free_buffer(restored); restored = NULL;
   for(size_t index = 0; index < sizeof(controls) / sizeof(controls[0]); index++)
   {
     fprintf(stderr, "tool controls: exercising %s.%s\n", controls[index].operation, controls[index].parameter);

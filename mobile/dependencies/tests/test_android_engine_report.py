@@ -37,7 +37,7 @@ class EngineReportTest(unittest.TestCase):
         target = "files/engine-smoke/test.GPR"
         truncated = "f2181bc4f2be850cb2d2f15d2f4877a014100a2a6828798dc690812adbbd54e6"
         adb = Mock(side_effect=["", "", f"{truncated}  {target}"])
-        with self.assertRaisesRegex(ValueError, "Device GPR hash mismatch"):
+        with self.assertRaisesRegex(ValueError, "Device fixture hash mismatch"):
             smoke.copy_fixture(adb, path, target)
         self.assertEqual(adb.call_args_list[1].args[:2], ("shell", "-T"))
         adb.assert_called_with("shell", "run-as", smoke.APP, "sha256sum", target)
@@ -238,3 +238,166 @@ class PhysicalUiReportTest(unittest.TestCase):
                         dict(events=f"am_crash: [0,1,{smoke.APP}:worker,private]")):
             with self.subTest(options=options):
                 self.assertEqual(self.run_ui(**options)["androidExecution"], "FAIL")
+
+
+class BenchmarkReportTest(unittest.TestCase):
+    power = """Current Battery Service state:
+  AC powered: false
+  USB powered: true
+  Wireless powered: false
+  temperature: 295"""
+
+    def test_power_temperature_and_simulated_readings(self):
+        report = {"batteryRangeDeciC": [280, 300]}
+        self.assertEqual(smoke.battery(Mock(return_value=self.power), report), 295)
+        for value in (self.power.replace("true", "false"), self.power.replace("true", "0"),
+                      self.power + "\nUPDATES STOPPED"):
+            with self.assertRaises(ValueError):
+                smoke.battery(Mock(return_value=value), report)
+        with self.assertRaises(smoke.Blocked):
+            smoke.battery(Mock(return_value=self.power.replace("295", "301")), report)
+
+    def test_nearest_ranks_require_enough_observations(self):
+        data = [{"ns": i} for i in range(20, 0, -1)]
+        self.assertEqual(smoke.percentiles(data, ["ns"]), {"ns": {"p50": 10, "p95": 19}})
+        with self.assertRaises(ValueError):
+            smoke.percentiles(data[:-1], ["ns"])
+
+    def run_phone(self, diagnostics=True, fault=None):
+        digest = "f" * 64
+        calls = []
+        modes = []
+        launches = 0
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            raw = build / "private.GPR"
+            raw.write_bytes(b"test raw")
+            source = smoke.sha256(raw)
+            (build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\nUSE_OPENCL:BOOL=OFF\n")
+            output = build / "results.json"
+            argv = ["runner", "--stage", "stage", "--native-build", directory, "--apk", "main.apk", "--test-apk",
+                    "test.apk", "--serial", "private", "--report", str(output), "--battery-range", "280", "300",
+                    "--benchmark", str(raw), "3104", "3000", source]
+            if diagnostics:
+                argv.append("--diagnostics")
+
+            def command(tool, selector, serial, op, *args, **kwargs):
+                nonlocal launches
+                self.assertEqual((tool, selector, serial), ("adb", "-s", "private"))
+                calls.append((op, *args))
+                if op == "install":
+                    return "Success"
+                self.assertEqual(op, "shell")
+                if args[0] == "getprop":
+                    return {"sys.boot_completed": "1", "ro.build.version.sdk": "35", "ro.product.cpu.abi": "arm64-v8a",
+                            "ro.kernel.qemu": "1" if fault == "emulator" else "0", "ro.product.model": "phone"}.get(args[1], "")
+                if args[0] == "run-as":
+                    return source if args[2] == "sha256sum" else ""
+                if args[0] == "logcat":
+                    return f"I/am_anr: [0, 1, {smoke.APP}, private]" if fault == "anr" else ""
+                if fault == "replaced" and args[0] == "sha256sum" and len(modes) > 1:
+                    return "0" * 64
+                if fault == "power" and args[0] == "dumpsys" and modes:
+                    return self.power.replace("true", "false")
+                if args[:2] == ("am", "start"):
+                    launches += 1
+                    state = "COLD" if "-S" in args else "WARM"
+                    if fault == "hot":
+                        state = "HOT"
+                    return (f"Status: ok\nLaunchState: {state}\nActivity: {smoke.APP}/{smoke.NAMESPACE}.MainActivity"
+                            f"\nTotalTime: {launches}\nWaitTime: 200")
+                if args[:2] == ("am", "instrument"):
+                    enabled = args[args.index("diagnostics") + 1] == "true"
+                    modes.append(enabled)
+                    timing = {key: (60 if key.startswith("workflow") else 10) + 2 * enabled for key in smoke.TIMINGS}
+                    if enabled:
+                        timing.update(dict.fromkeys(smoke.RESOURCES, 12))
+                    data = dict(runId=args[args.index("runId") + 1], diagnostics=enabled, sourceSha256=source,
+                                width=3104, height=3000, previewWidth=2048, previewHeight=1979, baseline="a" * 64,
+                                edited="b" * 64, modules="c" * 64, exposure=0.4, metrics=timing, filename="private")
+                    if len(modes) == 2:
+                        if fault == "interrupted":
+                            raise KeyboardInterrupt
+                        if fault == "failure":
+                            raise ValueError("adb failed: private.GPR")
+                        if fault == "extra":
+                            timing["private"] = 123
+                        if fault == "incomplete":
+                            del timing["exportNs"]
+                        if fault == "boolean":
+                            timing["undoNs"] = True
+                        if fault == "too short":
+                            timing["workflowNs"] = 1
+                        if isinstance(fault, dict):
+                            data.update(fault)
+                    return ("INSTRUMENTATION_STATUS: darktableBenchmark=" + json.dumps(data)
+                            + "\nINSTRUMENTATION_STATUS_CODE: 2\nOK (1 test)\nINSTRUMENTATION_CODE: -1")
+                return {"uname": "aarch64", "getconf": "16384", "pm": "package:/data/app/test/base.apk",
+                        "sha256sum": digest, "-T": "", "date": "1234", "pidof": "1234",
+                        "dumpsys": self.power}[args[0].split()[0]]
+
+            package = {"runtime": {"apkSha256": digest}, "testApkSha256": digest}
+            with patch("sys.argv", argv), patch.object(smoke, "command", side_effect=command), \
+                    patch.object(smoke, "audit", return_value=package), patch("builtins.print"):
+                status = smoke.main()
+            report = json.loads(output.read_text())
+            self.assertEqual(status == 0, report["androidExecution"] == "PASS")
+            self.assertNotIn("private", output.read_text())
+            self.assertNotIn(directory, output.read_text())
+            if fault == "emulator":
+                self.assertFalse(any(call[0] == "install" for call in calls))
+            else:
+                self.assertEqual(calls[-1][:5], ("shell", "run-as", smoke.APP, "rm", "-f"))
+            return report, modes
+
+    def test_setup_excluded_and_memory_sampling_paired_or_off(self):
+        for enabled in (True, False):
+            report, modes = self.run_phone(enabled)
+            self.assertEqual(report["androidExecution"], "PASS", report.get("phase"))
+            self.assertEqual(modes, [False] + ([False, True, True, False] if enabled else [False, False]) * 10)
+            self.assertEqual(report["pixels"], 9312000)
+            summary = report["summary"]
+            self.assertEqual(summary["n"], 20)
+            self.assertEqual(summary["startup"]["coldMs"], {"p50": 19, "p95": 37})
+            self.assertEqual("diagnostics" in summary, enabled)
+            self.assertNotIn("sampledPeakPssKiB", summary["control"])
+            if enabled:
+                self.assertEqual(summary["pairedOverhead"]["workflowNs"], {"p50": 2, "p95": 2})
+
+    def test_invalid_and_interrupted_runs_cannot_yield_percentiles(self):
+        for fault in ("emulator", "hot", "interrupted", "failure", "anr", "incomplete", "extra", "boolean",
+                      "replaced", "power", "too short",
+                      {"runId": "stale"}, {"diagnostics": True}, {"sourceSha256": "0" * 64}, {"width": 1},
+                      {"previewWidth": 200}, {"baseline": "b" * 64}, {"modules": "d" * 64}):
+            with self.subTest(fault=fault):
+                report, _ = self.run_phone(fault=fault)
+                self.assertNotIn("summary", report)
+                if fault in ("emulator", "interrupted"):
+                    self.assertIn("BLOCKED", report["androidExecution"])
+                else:
+                    self.assertEqual(report["androidExecution"], "FAIL")
+                if fault == "anr":
+                    self.assertEqual(report["eventCounts"]["am_anr"], 1)
+
+    def test_reject_input_before_install(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(smoke, "command") as command:
+            build = Path(directory)
+            raw = build / "test.dng"
+            raw.write_bytes(b"fixture")
+            args = SimpleNamespace(native_build=build, benchmark=[str(raw), "4000", "3000", "0" * 64])
+            with self.assertRaisesRegex(ValueError, "hash"):
+                smoke.run_benchmark(args, {})
+            args.benchmark[3] = smoke.sha256(raw)
+            for flags in ("USE_OPENCL:BOOL=ON\nCMAKE_BUILD_TYPE:STRING=Release",
+                          "USE_OPENCL:BOOL=OFF\nCMAKE_BUILD_TYPE:STRING=Debug"):
+                (build / "CMakeCache.txt").write_text(flags)
+                with self.assertRaisesRegex(ValueError, "Release CPU"):
+                    smoke.run_benchmark(args, {})
+            command.assert_not_called()
+
+    def test_older_android_launch_output_still_requires_a_new_activity(self):
+        component = smoke.APP + "/" + smoke.NAMESPACE + ".MainActivity"
+        output = f"Status: ok\nActivity: {component}\nTotalTime: 100"
+        self.assertEqual(smoke.startup(Mock(return_value=output), False), 100)
+        with self.assertRaises(ValueError):
+            smoke.startup(Mock(return_value="Warning: Activity not started\n" + output), False)
