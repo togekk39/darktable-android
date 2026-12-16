@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="b1_title">RAW 性能测试</string>
+    <string name="b1_start">开始测试</string>
+    <string name="b1_again">重新测试</string>
+    <string name="b1_save">保存 b1.json</string>
+    <string name="b1_scope">自动测试 GPR、DNG 和 RAF，每张做 20 组配对测试。每次会打开样本、调整曝光、撤销、重做并导出全尺寸 PNG。只使用测试样本。</string>
+    <string name="b1_conditions">首次测试会从 GitHub 下载约 31 MB 的 RAF，不会上传照片或结果。请先让手机降温，测试期间保持此页面打开，供电方式不变。再次测试前请先保存报告。</string>
+    <string name="b1_limits">测试在同一个应用进程中执行。启动时间、系统崩溃和无响应记录需另用外部工具测量。</string>
+    <string name="b1_prepare">正在准备 %1$s…</string>
+    <string name="b1_measuring">%1$s · 已完成 %2$d / %3$d 组</string>
+    <string name="b1_running">请停留在此页面。每组各执行一次开启和关闭内存采样的测试。</string>
+    <string name="b1_complete">手机端测试完成</string>
+    <string name="b1_partial">%1$s · 已记录 %2$d / %3$d 组</string>
+    <string name="b1_cancelled">测试已停止，可保存未完成的报告。</string>
+    <string name="b1_interrupted">上次测试中断，请重新测试三张样本。</string>
+    <string name="b1_power">供电方式已改变。下次测试请全程保持充电或未充电状态。</string>
+    <string name="b1_heat">手机过热，已停止测试。请等手机降温再重试。</string>
+    <string name="b1_raf_error">无法下载或验证 RAF。请检查网络和可用空间后重试。</string>
+    <string name="b1_storage_error">请检查存储空间，最新结果可能仅保留在此页面。</string>
+    <string name="b1_error">测试未完成。请保存报告，查看失败的步骤。</string>
+    <string name="b1_saved">报告已保存。</string>
+    <string name="b1_save_error">无法保存报告，请选择其他位置。</string>
+    <string name="b1_result">%1$s · %2$d 组</string>
+    <string name="b1_times">时间 (ms)</string>
+    <string name="b1_preview">首次预览</string>
+    <string name="b1_exposure">曝光 +1 EV</string>
+    <string name="b1_export">导出 PNG</string>
+    <string name="b1_pss">PSS 峰值 (MiB)</string>
+</resources>

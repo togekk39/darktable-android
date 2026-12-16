@@ -373,6 +373,57 @@ the editor to `Empty`. Runtime tooling passed 56 tests, source assembly passed
 17 and the standalone host suites passed 9 CTest cases. The Android
 instrumentation APK was built. That local run had no attached phone.
 
+## Test on the phone
+
+1. Install the [engine-enabled development APK](README.md#download-a-development-apk)
+   on an unlocked physical ARM64 Android 8.0 or newer phone. A temporary PR
+   signing key may conflict with an installed development build. Keep your
+   existing data safe if Android refuses the update.
+2. Open the app with no photo selected. Tap **RAW performance test** and
+   **Start test**. In Traditional Chinese, use **RAW 效能測試** then **開始測試**.
+   The first run needs a network connection to fetch a 31 MB RAF from the
+   pinned darktable-tests revision on GitHub. A verified copy stays in
+   the app cache until Android or the user clears it. No photo picker,
+   computer, ADB, root access or USB debugging is needed.
+3. Keep the screen open with the same power source. Each of three inputs
+   gets a warmup and 20 paired trials, alternating the order of control
+   and memory sampling. This runs 123 full-resolution PNG exports. The app
+   checks the source and cached hashes, preview changes, exact undo/redo,
+   PNG dimensions and sampled decoding. It deletes each temporary PNG.
+4. Tap **Save b1.json** and choose a destination in the system file picker.
+   The app sends no results to a server. Save the latest report before
+   starting a new run. Cancel, leaving the app, a power-source change or
+   severe heat interrupts the run. Reopen the test to save a checkpoint
+   after process loss. Incomplete runs cannot serve as a baseline.
+
+### Reading the on-device report
+
+The `darktable.android.on-device.v1` report records the APK digest, model,
+Android API, ABI, page size, power source and battery temperature in tenths
+of a degree Celsius. Each entry in `benchmarks` includes the fixture digest,
+preview hashes, enabled module digest, full dimensions, paired trials and
+nearest-rank p50/p95 summaries. Operation times end at the draw of the
+updated benchmark preview. The screen shows control timings in milliseconds
+and sampled peak PSS in MiB. The JSON keeps wall times in nanoseconds,
+process CPU in milliseconds, RSS and PSS in KiB, and heap and disk sizes
+in bytes. RSS is a process-wide high-water mark. Sampling can miss peaks
+between 250 ms readings.
+
+Compare reports from this mode using the same physical phone and conditions.
+Sessions reopen within the same app process. Cold and warm activity starts,
+system crash and ANR logs, and independent package verification require an
+external runner. Even on success, `package` stays `NOT AUDITED` so the
+[external comparison](#compare-two-complete-suites-offline) rejects these
+reports. A complete phone report is useful for investigating editing costs
+while the full Phase B gate remains pending.
+
+The dev flavor alone includes the test activity, private provider and Internet
+permission. Its [A1 build](#build-and-verify-both-apks) uses host CMake, a C++
+compiler and Python to generate the two GoPro resources with the pinned
+reference SDK. The resulting APK includes the MIT notice. The Android engine
+continues to use RawSpeed. The first-run HTTPS request is limited to the
+fixed RAF URL. All three files must match their expected sizes and hashes.
+
 ## Phase B1
 
 Use one dedicated, unlocked physical ARM64 phone (API 26+) and one freshly
@@ -481,7 +532,7 @@ For a single input, the original command still produces a standalone report.
   the private copy. `exposure` adds 1 EV to the original value. Undo and redo
   must restore the exact corresponding pixels and history positions. The
   preview limit is 2048 x 2048. `export` writes a full-size PNG at quality 95
-  through a private debug-only provider. The test checks its decoded bounds,
+  through a private dev-flavor provider. The test checks its decoded bounds,
   a sampled decode and the hashes of the input and cached source.
 - Operation times run from the editor command through the Compose draw of the
   updated state, in ns, with elapsed process CPU in ms. Touch dispatch, display

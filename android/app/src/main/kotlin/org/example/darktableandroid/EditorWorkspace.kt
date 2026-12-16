@@ -549,6 +549,7 @@ private fun WorkspaceEmptyTools(state: EditorState, runtime: RuntimeAvailability
             onClick = onOpen, enabled = runtime.available && state !is EditorState.Working) {
             Text(stringResource(R.string.open_photo))
         }
+        if(state == EditorState.Empty && runtime.available) DevelopmentTools()
     }
 }
 
