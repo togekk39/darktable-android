@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="b1_title">RAW 效能測試</string>
+    <string name="b1_start">開始快速測試</string>
+    <string name="b1_again">新快速測試</string>
+    <string name="b1_save">儲存 b1.json</string>
+    <string name="b1_scope">快速測試會將 GPR、DNG、RAF 各跑一次，記錄記憶體用量。每張樣本會開啟、調整曝光、復原、重做並匯出一張全尺寸 PNG。完整測試每張跑 20 組，手機容易發熱。</string>
+    <string name="b1_conditions">首次測試會從 GitHub 下載約 31 MB 的 RAF，不會上傳照片或結果。請先讓手機降溫，測試期間保持此畫面開啟，並維持相同的供電方式。再次測試前請先儲存報告。</string>
+    <string name="b1_limits">新測試會取代上次的報告。續測可保留同一版本已完成的進度。啟動時間和完整當機及無回應紀錄需另用外部工具量測。</string>
+    <string name="b1_prepare">正在準備 %1$s…</string>
+    <string name="b1_measuring">%1$s · 已完成 %2$d / %3$d 組</string>
+    <string name="b1_running">請停留在此畫面。每組分別執行一次開啟和關閉記憶體取樣的測試。</string>
+    <string name="b1_complete">手機內測試完成</string>
+    <string name="b1_partial">%1$s · 已記錄 %2$d / %3$d 組</string>
+    <string name="b1_cancelled">已停止測試，可儲存未完成的報告。</string>
+    <string name="b1_interrupted">上次測試中斷。可先儲存已復原的報告。</string>
+    <string name="b1_power">供電方式已改變。下次測試請全程維持充電或未充電狀態。</string>
+    <string name="b1_heat">Android 回報發熱，測試已停止。請等手機降溫後再繼續。</string>
+    <string name="b1_raf_error">無法下載或驗證 RAF。請檢查網路和可用空間後重試。</string>
+    <string name="b1_storage_error">請檢查儲存空間，最新結果可能只保留在此畫面。</string>
+    <string name="b1_error">測試未完成。請儲存報告，查看失敗的步驟。</string>
+    <string name="b1_saved">已儲存報告。</string>
+    <string name="b1_save_error">無法儲存報告，請改選其他位置。</string>
+    <string name="b1_result">%1$s · %2$d 組</string>
+    <string name="b1_times">時間 (ms)</string>
+    <string name="b1_preview">首次預覽</string>
+    <string name="b1_exposure">曝光 +1 EV</string>
+    <string name="b1_export">匯出 PNG</string>
+    <string name="b1_pss">PSS 峰值 (MiB)</string>
+    <string name="b1_full">另起完整測試 · 匯出 123 次</string>
+    <string name="b1_quick_running">請停留在此畫面。每張樣本只匯出一次。</string>
+    <string name="b1_quick_complete">快速測試完成 · 每張各測一次</string>
+    <string name="b1_segmented">已分段完成完整測試</string>
+    <string name="b1_single">單次結果</string>
+    <string name="b1_workflow">完整流程</string>
+    <string name="b1_resume">繼續測試 · %1$d / %2$d</string>
+    <string name="b1_memory">為避免記憶體不足，測試已停止。請先儲存報告，等 App 重新啟動後再繼續。</string>
+    <string name="b1_incompatible">目前的 APK 或裝置無法續測。請先儲存上次的報告再開始新測試。</string>
+</resources>

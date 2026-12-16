@@ -77,7 +77,10 @@ internal fun initializeEditorRuntime(context: Context, capabilities: () -> Int =
         message = initialization.exceptionOrNull()?.let { it.message ?: context.getString(R.string.operation_failed) })
 }
 
-class EditorViewModel(application: Application) : AndroidViewModel(application) {
+class EditorViewModel internal constructor(application: Application, internal val sourceCache: File) :
+    AndroidViewModel(application) {
+    constructor(application: Application) : this(application, File(application.cacheDir, "raw-sources"))
+
     private val mutableState = MutableStateFlow<EditorState>(EditorState.Empty)
     val state: StateFlow<EditorState> = mutableState.asStateFlow()
     private val mutableRuntime = MutableStateFlow(RuntimeAvailability())
@@ -119,7 +122,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 releaseAfter(previousWork, previousSession)
                 ensureActive()
                 val cached = withContext(Dispatchers.IO) {
-                    UriCache(getApplication()).copyForNative(uri) { request != generation.get() }
+                    UriCache(getApplication()).copyInto(uri, sourceCache) { request != generation.get() }
                 }
                 ensureActive()
                 mutableState.value = EditorState.Working(EditorState.Stage.DECODING)
@@ -577,6 +580,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             releaseAfter(previousWork, previousSession)
             if(showState && request == generation.get()) mutableState.value = EditorState.Empty
         }
+    }
+
+    internal suspend fun closeSession() = withContext(Dispatchers.Main.immediate) {
+        cancel(false)
+        work?.join()
+        mutableState.value = EditorState.Empty
     }
 
     private fun render(handle: Long): Bitmap {

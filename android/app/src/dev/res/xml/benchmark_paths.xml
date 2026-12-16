@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <paths>
   <files-path name="benchmark" path="engine-benchmark/"/>
+  <cache-path name="phone" path="b1/inputs/"/>
 </paths>

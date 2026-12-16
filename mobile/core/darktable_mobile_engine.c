@@ -204,6 +204,7 @@ static void remove_runtime_directory(const char *path)
 static void cleanup_runtime(void)
 {
   dt_cleanup();
+  dt_mobile_wb_presets_cleanup();
   if(runtime_directory)
   {
     remove_runtime_directory(runtime_directory);
@@ -364,6 +365,7 @@ dt_mobile_status dt_mobile_engine_open(const char *path, dt_mobile_engine **out,
     g_free(configdir); g_free(cachedir);
     if(initialized)
     {
+      dt_mobile_wb_presets_cleanup();
       remove_runtime_directory(runtime_directory); g_clear_pointer(&runtime_directory, g_free);
       pthread_mutex_unlock(&runtime_lock);
       return engine_fail(error, error_size, DT_MOBILE_ERROR_ENGINE, "darktable headless initialization failed");

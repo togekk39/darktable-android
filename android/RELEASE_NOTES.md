@@ -3,6 +3,14 @@
 
 ## Unreleased
 
+- Development builds can run a RAW performance test from the empty editor
+  and save the results as `b1.json` without a computer. The quick check
+  processes three samples once each. Tests stop on heat or memory warnings
+  and can resume completed work on the same build. The first run downloads
+  a 31 MB test image from GitHub.
+
+- Fixed two memory leaks that made the editor use more memory each time
+  you closed one photo and opened another.
 - Fixed a color shift between the first scaled PNG preview and later
   previews of the same photo.
 - Canceling an export keeps the photo open with its edits and Undo history.

@@ -106,6 +106,8 @@ P0 = 發布阻斷或資料安全；P1 = 核心體驗；P2 = 延伸功能。優�
 - 調查舊文件提及的 PNG first-preview anomaly：先確認現行 master 是否仍可重現；如存在，釐清原因並保持原始數值演算法，不能單靠測試 prime 掩蓋 production 問題。
 - 加入有界、可關閉且不含私人檔名或影像內容的診斷紀錄；測量 instrumentation 本身的開銷。
 
+沒有電腦時，可在含引擎的開發版首頁開啟[「RAW 效能測試」](../android/NATIVE_ENGINE_TESTS.md#test-on-the-phone)，按「開始快速測試」後儲存 `b1.json`。快速測試每張樣本執行一次。完整測試每張做 20 組配對才產生百分位數。遇到發熱或記憶體警告時會停止，同一版可從已完成的進度續測。`darktable.android.on-device.v2` 分別標示快速測試與分段結果。冷暖啟動、完整當機與 ANR 紀錄和獨立 APK 查驗仍需外部工具，完整 B1 驗收維持待測。
+
 ### B2 — Optimize measured bottlenecks
 
 - 只修有量測依據的瓶頸：JNI buffer ownership、重複配置／複製、preview 工作排程、native session lifecycle、取消與過期結果、cache 管理、執行緒與原生記憶體。
