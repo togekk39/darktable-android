@@ -44,14 +44,6 @@ static int mobile_color_controls_checks(dt_mobile_session *session)
   fprintf(stderr, "color controls:%d: check failed: %s\n", __LINE__, #condition); goto finished; } } while(0)
 #define COLOR_OK(call) do { if((call) != DT_MOBILE_OK) { \
   fprintf(stderr, "color controls: %s: %s\n", #call, dt_mobile_last_error(session)); goto finished; } } while(0)
-  /* Keep first-preview behavior separate from this edit regression. The
-   * original PNG fixture's first unedited pass can differ from subsequent
-   * passes; a work-only ten-frame probe records that pre-existing anomaly.
-   * After this explicit readiness render, require two byte-identical baseline
-   * frames and exact edit undo/redo below. This is not a tolerance comparison. */
-  COLOR_OK(dt_mobile_render_preview(session, 96, 96, &restored, &other_width, &other_height));
-  COLOR_CHECK(restored && other_width > 0 && other_height > 0);
-  dt_mobile_free_buffer(restored); restored = NULL;
   for(size_t index = 0; index < sizeof(controls) / sizeof(controls[0]); index++)
   {
     fprintf(stderr, "color controls: exercising %s.%s\n", controls[index].operation, controls[index].parameter);

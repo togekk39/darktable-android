@@ -105,12 +105,13 @@ class NativeColorControlsTest {
                 assertTrue(ordered.dropWhile { it.hasEditableControls }.none { it.hasEditableControls })
             }
 
+            val first = phase("first-downsampled-png-preview") { preview(handle, 16, 12) }
+            assertTrue("First downsampled preview must match the next frame", first.contentEquals(
+                phase("repeat-downsampled-png-preview") { preview(handle, 16, 12) }))
+
             // Enabling is its own history step, so each tested parameter starts
             // from a fully enabled, original-module baseline.
             phase("enable-colisa") { NativeCore.setModuleEnabled(handle, "colisa", true) }
-            // A host PNG fixture showed a one-time first-render difference
-            // before edits. Prime explicitly, then require exact repeatability.
-            phase("prime-original-png-preview") { preview(handle) }
             val colisaBaseline = phase("preview-colisa-baseline") { preview(handle) }
             assertTrue("Unedited baseline must be stable", colisaBaseline.contentEquals(
                 phase("verify-colisa-baseline-stability") { preview(handle) }))
@@ -242,15 +243,16 @@ class NativeColorControlsTest {
         save()
     }
 
-    private fun preview(handle: Long): ByteArray {
+    private fun preview(handle: Long, width: Int = 32, height: Int = 24): ByteArray {
         val dimensions = IntArray(2)
-        val pixels = NativeCore.renderPreview(handle, 32, 24, dimensions)
+        val pixels = NativeCore.renderPreview(handle, width, height, dimensions)
         previewCount++
-        assertEquals(32, dimensions[0]); assertEquals(24, dimensions[1])
-        assertEquals(32 * 24 * 4, pixels.size)
+        assertEquals(width, dimensions[0])
+        assertEquals(height, dimensions[1])
+        assertEquals(width * height * 4, pixels.size)
         // Compare color bytes, so an alpha-only difference cannot satisfy the
         // requirement that a real color adjustment changed the image.
-        return ByteArray(32 * 24 * 3) { index -> pixels[(index / 3) * 4 + index % 3] }
+        return ByteArray(width * height * 3) { index -> pixels[(index / 3) * 4 + index % 3] }
     }
 
     private fun module(handle: Long, operation: String): JSONObject {

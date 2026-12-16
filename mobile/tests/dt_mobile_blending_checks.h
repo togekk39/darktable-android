@@ -32,9 +32,6 @@ static int mobile_blending_checks(dt_mobile_session *session)
   CHECK(!strcmp(history, after_history));
   dt_mobile_free_buffer(after_history); after_history = NULL;
   dt_mobile_free_buffer(history); history = NULL;
-  /* Prime the independently documented first-render path before comparing. */
-  ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
-  dt_mobile_free_buffer(before); before = NULL;
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
   ENGINE_OK(dt_mobile_set_parameter(session, "exposure", "blend.opacity", 0));
   ENGINE_OK(dt_mobile_modules(session, &metadata));

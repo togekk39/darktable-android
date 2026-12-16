@@ -169,10 +169,6 @@ class NativeAdditionalControlsTest {
             defaultReset(handle, "tonemap", "Fsize", 75.0)
 
             phase("enable-tonemap") { NativeCore.setModuleEnabled(handle, "tonemap", true) }
-            // The earlier PNG fixture exposed a first-preview initialization
-            // difference. Prime explicitly and require two identical baselines;
-            // no tolerance is introduced for edit/undo/redo comparisons.
-            phase("prime-original-png-preview") { preview(handle) }
             val toneBaseline = phase("preview-tonemap-baseline") { preview(handle) }
             assertTrue("Unedited baseline must be stable", toneBaseline.contentEquals(
                 phase("verify-tonemap-baseline-stability") { preview(handle) }))
