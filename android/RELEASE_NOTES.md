@@ -9,6 +9,10 @@
   and can resume completed work on the same build. The first run downloads
   a 31 MB test image from GitHub.
 
+- The first preview of a Fujifilm X-Trans RAF opens faster and uses less
+  memory with Markesteijn demosaicing. Full-size RAW exports use less
+  memory when writing 8-bit images. The default PNG export is faster
+  and remains lossless.
 - Exposure changes, Undo and Redo update the preview faster on Fujifilm
   X-Trans RAF photos using Markesteijn demosaicing.
 - Fixed two memory leaks that made the editor use more memory each time
