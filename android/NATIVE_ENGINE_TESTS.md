@@ -471,6 +471,20 @@ tiling and demosaic settings before reuse. A file export discards the
 buffer and runs the full pipeline. Check both the sampled peak and the
 native allocation after closing the photo.
 
+For the first preview, compare the same RAF at 2048 and 1024 pixels on
+the long edge. Check both one-pass and three-pass Markesteijn, including
+on a phone where the engine splits the sensor into tiles. Look for seams
+across fine detail. The mobile path keeps overlapping rows for the
+resampler and falls back to the whole frame if a band cannot supply all
+the required samples. Color smoothing and dual demosaicing use the
+whole-frame path.
+
+Compare `exportNs` and `sampledPeakPssKiB` across quick checks. For the
+X-Trans IV sample, the full PNG should decode to 6240 × 4160. Compare
+the decoded pixels and color profile. The default 8-bit RAW export uses
+a different lossless PNG filter and compression strategy at level 5,
+so file sizes and encoded checksums can change.
+
 ## Phase B1
 
 Use one dedicated, unlocked physical ARM64 phone (API 26+) and one freshly

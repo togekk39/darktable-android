@@ -2,6 +2,7 @@
 #pragma once
 
 #include "common/darktable.h"
+#include "common/math.h"
 #include "develop/pixelpipe.h"
 
 enum { DT_MOBILE_XTRANS_CHUNKS = 16 };
@@ -13,6 +14,11 @@ typedef struct dt_mobile_xtrans_key_t
   uint8_t pattern[6][6];
   uint8_t digest[DT_MOBILE_XTRANS_CHUNKS][32];
 } dt_mobile_xtrans_key_t;
+
+gboolean dt_mobile_resample_xtrans_rows(const dt_mobile_xtrans_key_t *key,
+                                       float *out, const float *in,
+                                       int first_row, int past_row,
+                                       int dst_first, int dst_past);
 
 /* each preview builds a new pipe, so the session owns the scaled buffer */
 typedef struct dt_mobile_xtrans_cache_t

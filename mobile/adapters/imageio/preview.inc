@@ -58,7 +58,7 @@ gboolean dt_imageio_export_to_file_with_options(const dt_imgid_t imgid,
   return _imageio_export_with_flags
     (imgid, filename, format, format_params, ignore_exif, FALSE, TRUE, FALSE,
      FALSE, 1.0, FALSE, NULL, copy_metadata, FALSE, icc_type, icc_filename,
-     icc_intent, NULL, NULL, 1, 1, metadata, -1, cancel);
+     icc_intent, NULL, NULL, 1, 1, metadata, -1, cancel, NULL);
 }
 
 gboolean dt_imageio_preview_to_memory(const dt_imgid_t imgid,
@@ -70,56 +70,33 @@ gboolean dt_imageio_preview_to_memory(const dt_imgid_t imgid,
                                       dt_imageio_preview_cancel_t *cancel)
 {
   if(!rgba || !width || !height || !max_width || !max_height
-     || max_width > UINT32_MAX || max_height > UINT32_MAX
+     || max_width > INT_MAX || max_height > INT_MAX
      || max_width > SIZE_MAX / max_height
      || max_width * max_height > SIZE_MAX / sizeof(uint32_t))
     return TRUE;
 
   *rgba = NULL;
   *width = *height = 0;
-  _imageio_preview_t dat = { 0 };
-  dat.head.max_width = max_width;
-  dat.head.max_height = max_height;
-  dat.head.width = max_width;
-  dat.head.height = max_height;
-  dat.bpp = 8;
-  dat.buf = dt_alloc_aligned(sizeof(uint32_t) * max_width * max_height);
-  if(!dat.buf)
-  {
-    if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
-    return TRUE;
-  }
-
+  dt_imageio_module_data_t dat = { 0 };
+  dat.max_width = dat.width = max_width;
+  dat.max_height = dat.height = max_height;
   dt_imageio_module_format_t format = { 0 };
   format.mime = _preview_mime;
   format.levels = _preview_levels;
   format.bpp = _preview_bpp;
-  format.write_image = _preview_write_image;
   const gboolean failed = _imageio_export_with_flags
-    (imgid, "mobile-preview", &format, (dt_imageio_module_data_t *)&dat,
-     TRUE, TRUE, FALSE, FALSE, FALSE, 1.0, FALSE, NULL, FALSE, FALSE,
-     DT_COLORSPACE_DISPLAY, NULL, DT_INTENT_LAST, NULL, NULL, 1, 1, NULL, -1, cancel);
-  if(failed || !dat.width || !dat.height)
+    (imgid, "mobile-preview", &format, &dat, TRUE, TRUE, FALSE, FALSE,
+     FALSE, 1.0, FALSE, NULL, FALSE, FALSE, DT_COLORSPACE_DISPLAY,
+     NULL, DT_INTENT_LAST, NULL, NULL, 1, 1, NULL, -1, cancel, rgba);
+  if(failed || !*rgba || !dat.width || !dat.height)
   {
     if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
-    dt_free_align(dat.buf);
+    free(*rgba);
+    *rgba = NULL;
     return TRUE;
   }
 
-  const size_t bytes = sizeof(uint32_t) * dat.width * dat.height;
-  uint8_t *result = malloc(bytes);
-  if(!result)
-  {
-    if(cancel) g_clear_pointer(&cancel->xtrans_preview.pixels, g_free);
-    dt_free_align(dat.buf);
-    return TRUE;
-  }
-  /* display_byteorder produces BGRx. The mobile API preserves that byte order
-   * with opaque alpha; platform adapters must convert to their bitmap layout. */
-  memcpy(result, dat.buf, bytes);
-  for(size_t k = 3; k < bytes; k += 4) result[k] = 0xff;
-  dt_free_align(dat.buf);
-  *rgba = result;
+  // dt_display_to_8bit_pixels already writes opaque BGRx in display order
   *width = dat.width;
   *height = dat.height;
   return FALSE;

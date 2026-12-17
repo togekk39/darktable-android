@@ -1,12 +1,63 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 
+#include "common/interpolation.h"
 #include "imageio/xtrans_preview.h"
 #include <limits.h>
+
+static int mobile_xtrans_row_checks(void)
+{
+  const dt_mobile_xtrans_key_t key = {
+    .input = { 0, 0, 33, 75, 1.0f },
+    .output = { 0, 0, 11, 25, 1.0f / 3.0f }
+  };
+  float DT_ALIGNED_ARRAY input[33 * 75 * 4];
+  float DT_ALIGNED_ARRAY full[11 * 25 * 4] = { 0 };
+  float DT_ALIGNED_ARRAY bands[11 * 25 * 4] = { 0 };
+  for(size_t k = 0; k < G_N_ELEMENTS(input); k++)
+    input[k] = ((k * 23) % 127) / 127.0f;
+  const dt_interpolation_t *itor = dt_interpolation_new(DT_INTERPOLATION_USERPREF);
+  dt_interpolation_resample_roi(itor, full, &key.output, input, &key.input);
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 48, 0, 12));
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input + 20 * 33 * 4, 20, 75, 12, 25));
+  CHECK(!memcmp(full, bands, sizeof(full)));
+  // the first rows of the second band need samples from the previous band
+  CHECK(!dt_mobile_resample_xtrans_rows(&key, bands, input + 45 * 33 * 4, 45, 75, 12, 25));
+  CHECK(!dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 75, 0, 26));
+  return 1;
+failed:
+  return 0;
+}
+
+static int mobile_export_buffer_checks(void)
+{
+  dt_dev_pixelpipe_t *pipe = g_new0(dt_dev_pixelpipe_t, 1);
+  pipe->type = DT_DEV_PIXELPIPE_EXPORT;
+  for(int active = 0; active < DT_PIPECACHE_MIN; active++)
+  {
+    CHECK(dt_dev_pixelpipe_cache_init(pipe, DT_PIPECACHE_MIN, 4096, 0));
+    pipe->backbuf = pipe->cache.data[active];
+    dt_dev_pixelpipe_cache_checkmem(pipe, FALSE);
+    CHECK(pipe->cache.allmem == 4096 * DT_PIPECACHE_MIN);
+    dt_dev_pixelpipe_cache_checkmem(pipe, TRUE);
+    dt_dev_pixelpipe_cache_checkmem(pipe, TRUE);
+    CHECK(pipe->cache.allmem == 4096 && pipe->cache.data[active] == pipe->backbuf);
+    CHECK(!pipe->cache.data[1 - active]);
+    dt_dev_pixelpipe_cache_cleanup(pipe);
+  }
+  g_free(pipe);
+  return 1;
+failed:
+  dt_dev_pixelpipe_cache_cleanup(pipe);
+  g_free(pipe);
+  return 0;
+}
 
 static int mobile_xtrans_preview_checks(void)
 {
   dt_mobile_xtrans_cache_t cache = { .pixels = NULL };
+  CHECK(mobile_xtrans_row_checks());
+  CHECK(mobile_export_buffer_checks());
   dt_mobile_xtrans_key_t key = {
     .input = { 0, 0, 17, 19, 1.0f },
     .output = { 0, 0, 8, 9, 0.5f },
