@@ -1,0 +1,53 @@
+--- a/src/iop/demosaicing/vng.c
++++ b/src/iop/demosaicing/vng.c
+@@ -25,5 +25,7 @@
+                                 const uint32_t filters,
+                                 const uint8_t (*const xtrans)[6],
+-                                const int border)
++                                const int border,
++                                const int first_row,
++                                const int past_row)
+ {
+   const gboolean is_xtrans = filters == 9;
+@@ -31,5 +33,5 @@
+   // border interpolate
+   DT_OMP_FOR()
+-  for(int row = 0; row < height; row++)
++  for(int row = first_row; row < past_row; row++)
+     for(int col = 0; col < width; col++)
+     {
+@@ -54,7 +56,7 @@
+       {
+         if(c != f && count[c] != 0)
+-          out[4 * (row * width + col) + c] = sum[c] / count[c];
++          out[4 * ((row - first_row) * width + col) + c] = sum[c] / count[c];
+         else
+-          out[4 * (row * width + col) + c] = fmaxf(0.0f, in[row * width + col]);
++          out[4 * ((row - first_row) * width + col) + c] = fmaxf(0.0f, in[row * width + col]);
+       }
+     }
+@@ -104,7 +106,7 @@
+ 
+   DT_OMP_FOR()
+-  for(int row = 1; row < height - 1; row++)
+-  {
+-    float *buf = out + 4 * width * row + 4;
++  for(int row = MAX(1, first_row); row < MIN(height - 1, past_row); row++)
++  {
++    float *buf = out + 4 * width * (row - first_row) + 4;
+     const float *buf_in = in + width * row + 1;
+     for(int col = 1; col < width - 1; col++)
+@@ -113,5 +115,5 @@
+       {
+         col = width - border;
+-        buf = out + (size_t)4 * width * row + 4 * col;
++        buf = out + (size_t)4 * width * (row - first_row) + 4 * col;
+         buf_in = in + (size_t)width * row + col;
+       }
+@@ -197,5 +199,5 @@
+     filters4 = filters | 0x0c0c0c0cu;
+ 
+-  _vng_lininterpolate(out, in, width, height, filters4, xtrans, 1000000);
++  _vng_lininterpolate(out, in, width, height, filters4, xtrans, 1000000, 0, height);
+ 
+   // if only linear interpolation is requested we can stop it here

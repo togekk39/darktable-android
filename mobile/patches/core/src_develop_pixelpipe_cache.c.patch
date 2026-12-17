@@ -1,0 +1,17 @@
+--- a/src/develop/pixelpipe_cache.c
++++ b/src/develop/pixelpipe_cache.c
+@@ -496,4 +496,11 @@
+   cache->max_allmem = MAX(cache->max_allmem, cache->allmem);
+-  // we have pixelpipes like export & thumbnail that just use
+-  // alternating buffers so no cleanup
+-  if(cache->entries == DT_PIPECACHE_MIN) return;
++  if(cache->entries == DT_PIPECACHE_MIN)
++  {
++    // the mobile writer requests a trim after processing, before it needs
++    // an 8-bit buffer. Keep the finished frame and its descriptor alive
++    if(trim && dt_pipe_is_export(pipe) && pipe->backbuf)
++      for(int k = 0; k < cache->entries; k++)
++        if(cache->data[k] && cache->data[k] != pipe->backbuf)
++          _free_cacheline(cache, k);
++    return;
++  }

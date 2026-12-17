@@ -23,9 +23,12 @@ class UriCache(private val context: Context, private val maxBytes: Long = 512L *
         if (allowed != 0) runCatching { context.contentResolver.takePersistableUriPermission(uri, allowed) }
     }
 
-    fun copyForNative(uri: Uri, isCancelled: () -> Boolean = { false }): CachedSource = synchronized(copyLock) {
+    fun copyForNative(uri: Uri, isCancelled: () -> Boolean = { false }): CachedSource =
+        copyInto(uri, File(context.cacheDir, "raw-sources"), isCancelled)
+
+    internal fun copyInto(uri: Uri, directory: File, isCancelled: () -> Boolean): CachedSource = synchronized(copyLock) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only content URIs are accepted" }
-        val directory = File(context.cacheDir, "raw-sources").apply { mkdirs() }
+        directory.mkdirs()
         pruneCache(directory, maxBytes)
         val name = displayName(uri)
         val extension = safeExtension(name)
