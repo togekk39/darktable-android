@@ -17,5 +17,5 @@ gboolean dt_imageio_export_with_flags(const dt_imgid_t imgid, const char *filena
                                     display_byteorder, high_quality, upscale, is_scaling, scale_factor,
                                     thumbnail_export, filter, copy_metadata, export_masks, icc_type,
                                     icc_filename, icc_intent, storage, storage_params, num, total,
-                                    metadata, history_end, NULL);
+                                    metadata, history_end, NULL, NULL);
 }

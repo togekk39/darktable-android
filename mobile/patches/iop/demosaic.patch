@@ -1,0 +1,63 @@
+--- a/src/iop/demosaic.c
++++ b/src/iop/demosaic.c
+@@ -38,4 +38,5 @@
+ #include "imageio/imageio_rawspeed.h" // for dt_rawspeed_crop_dcraw_filters
+ #include "develop/tiling.h"
++#include "imageio/xtrans_preview.h"
+ #include "gui/accelerators.h"
+ #include "gui/gtk.h"
+@@ -337,4 +338,5 @@
+ #include "iop/demosaicing/vng.c"
+ #include "iop/demosaicing/xtrans.c"
++#include "mobile/adapters/iop/xtrans_preview.inc"
+ #include "iop/demosaicing/passthrough.c"
+ #include "iop/demosaicing/ppg.c"
+@@ -982,4 +984,32 @@
+       num_tiles, tile_height, overlap);
+ 
++  dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
++  dt_mobile_xtrans_key_t key;
++  if(cache && is_xtrans && !true_monochrome && !is_4bayer && !direct && !run_fast && no_masking
++     && !dual && !do_capture && !pipe->want_detail_mask && !_gain_map(self, piece)
++     && (method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
++     && dt_mobile_xtrans_bytes(roi_out))
++  {
++    key.input = *roi_in;
++    key.output = *roi_out;
++    key.method = method;
++    key.smoothing = d->color_smoothing;
++    key.tile_height = tile_height;
++    key.overlap = overlap;
++    memcpy(key.pattern, xtrans, sizeof(key.pattern));
++    dt_mobile_xtrans_digest(&key, in);
++    if(dt_mobile_xtrans_restore(cache, &key, o)) return;
++    if(d->color_smoothing == DT_DEMOSAIC_SMOOTH_OFF
++       && _mobile_xtrans_bands(&key, in, o, filters))
++    {
++      dt_mobile_xtrans_store(cache, &key, o);
++      return;
++    }
++  }
++  else if(cache)
++  {
++    g_clear_pointer(&cache->pixels, g_free);
++    cache = NULL;
++  }
+   float *out = direct ? (float *)o : dt_iop_image_alloc(width, height, 4);
+   if(!out)
+@@ -1073,5 +1103,8 @@
+           xtrans_fdc_interpolate(t_out, t_in, width, t_rows, xtrans, exif_iso);
+         else if(method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
+-          xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters);
++        {
++          if(!xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters, 0, t_rows))
++            cache = NULL;
++        }
+         else
+           vng_interpolate(t_out, t_in, width, t_rows, filters, xtrans, FALSE);
+@@ -1129,4 +1162,5 @@
+     dt_iop_clip_and_zoom_roi((float *)o, out, roi_out, roi_in);
+     dt_free_align(out);
++    if(cache) dt_mobile_xtrans_store(cache, &key, o);
+   }
+ }

@@ -48,6 +48,26 @@ abstract class PrepareMobileAssetsTask @Inject constructor(
     }
 }
 
+abstract class PrepareBenchmarkResources @Inject constructor(
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:InputFile
+    abstract val script: RegularFileProperty
+
+    @get:Input
+    abstract val python: Property<String>
+
+    @get:OutputDirectory
+    abstract val resources: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        execOperations.exec {
+            commandLine(python.get(), script.get().asFile, temporaryDir, resources.get().asFile)
+        }
+    }
+}
+
 abstract class PreparePrebuiltRuntimeTask @Inject constructor(
     private val execOperations: ExecOperations,
     private val fileSystemOperations: FileSystemOperations,
@@ -247,6 +267,11 @@ android {
         create("dev") {
             dimension = "distribution"; applicationIdSuffix = ".dev"; versionNameSuffix = "-dev"
             resValue("string", "app_name", "Mobile RAW Editor Dev (Unofficial)")
+            // The dependency probe cannot run the editor and needs no host SDK or samples.
+            if(prebuiltStage == null) {
+                resValue("raw", "b1_fusion", "@null")
+                resValue("raw", "b1_hero7", "@null")
+            }
         }
         create("production") {
             dimension = "distribution"; resValue("string", "app_name", "Mobile RAW Editor (Unofficial)")
@@ -296,6 +321,16 @@ android {
 androidComponents.onVariants { variant ->
     val variantName = variant.name.replaceFirstChar { it.uppercase() }
     if(prebuiltStage != null) {
+        if(variant.flavorName == "dev") {
+            val samples = tasks.register<PrepareBenchmarkResources>("prepare${variantName}BenchmarkResources") {
+                script.set(repositoryRoot.resolve("mobile/tools/prepare-android-benchmark.py"))
+                python.set(providers.gradleProperty("darktablePython").orElse("python3"))
+                inputs.files(repositoryRoot.resolve("mobile/cmake/GprSdk.cmake"),
+                    repositoryRoot.resolve("mobile/CMakeLists.txt"), repositoryRoot.resolve("mobile/core/dt_mobile_gpr.cpp"),
+                    repositoryRoot.resolve("mobile/core/dt_mobile_gpr.h"))
+            }
+            variant.sources.res?.addGeneratedSourceDirectory(samples, PrepareBenchmarkResources::resources)
+        }
         val prepareRuntime = tasks.register<PreparePrebuiltRuntimeTask>("prepare${variantName}PrebuiltRuntime") {
             stageDirectory.set(prebuiltStage)
             moduleManifest.set(checkNotNull(prebuiltModules))

@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+
+#include "common/interpolation.h"
+#include "imageio/xtrans_preview.h"
+#include <limits.h>
+
+static int mobile_xtrans_row_checks(void)
+{
+  const dt_mobile_xtrans_key_t key = {
+    .input = { 0, 0, 33, 75, 1.0f },
+    .output = { 0, 0, 11, 25, 1.0f / 3.0f }
+  };
+  float DT_ALIGNED_ARRAY input[33 * 75 * 4];
+  float DT_ALIGNED_ARRAY full[11 * 25 * 4] = { 0 };
+  float DT_ALIGNED_ARRAY bands[11 * 25 * 4] = { 0 };
+  for(size_t k = 0; k < G_N_ELEMENTS(input); k++)
+    input[k] = ((k * 23) % 127) / 127.0f;
+  const dt_interpolation_t *itor = dt_interpolation_new(DT_INTERPOLATION_USERPREF);
+  dt_interpolation_resample_roi(itor, full, &key.output, input, &key.input);
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 48, 0, 12));
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input + 20 * 33 * 4, 20, 75, 12, 25));
+  CHECK(!memcmp(full, bands, sizeof(full)));
+  // the first rows of the second band need samples from the previous band
+  CHECK(!dt_mobile_resample_xtrans_rows(&key, bands, input + 45 * 33 * 4, 45, 75, 12, 25));
+  CHECK(!dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 75, 0, 26));
+  return 1;
+failed:
+  return 0;
+}
+
+static int mobile_export_buffer_checks(void)
+{
+  dt_dev_pixelpipe_t *pipe = g_new0(dt_dev_pixelpipe_t, 1);
+  pipe->type = DT_DEV_PIXELPIPE_EXPORT;
+  for(int active = 0; active < DT_PIPECACHE_MIN; active++)
+  {
+    CHECK(dt_dev_pixelpipe_cache_init(pipe, DT_PIPECACHE_MIN, 4096, 0));
+    pipe->backbuf = pipe->cache.data[active];
+    dt_dev_pixelpipe_cache_checkmem(pipe, FALSE);
+    CHECK(pipe->cache.allmem == 4096 * DT_PIPECACHE_MIN);
+    dt_dev_pixelpipe_cache_checkmem(pipe, TRUE);
+    dt_dev_pixelpipe_cache_checkmem(pipe, TRUE);
+    CHECK(pipe->cache.allmem == 4096 && pipe->cache.data[active] == pipe->backbuf);
+    CHECK(!pipe->cache.data[1 - active]);
+    dt_dev_pixelpipe_cache_cleanup(pipe);
+  }
+  g_free(pipe);
+  return 1;
+failed:
+  dt_dev_pixelpipe_cache_cleanup(pipe);
+  g_free(pipe);
+  return 0;
+}
+
+static int mobile_xtrans_preview_checks(void)
+{
+  dt_mobile_xtrans_cache_t cache = { .pixels = NULL };
+  CHECK(mobile_xtrans_row_checks());
+  CHECK(mobile_export_buffer_checks());
+  dt_mobile_xtrans_key_t key = {
+    .input = { 0, 0, 17, 19, 1.0f },
+    .output = { 0, 0, 8, 9, 0.5f },
+    .tile_height = 19
+  };
+  float sensor[17 * 19] = { 0.0f };
+  float pixels[8 * 9 * 4] = { 1.0f };
+  float restored[8 * 9 * 4] = { 0.0f };
+  dt_mobile_xtrans_digest(&key, sensor);
+  CHECK(dt_mobile_xtrans_bytes(&key.output) == sizeof(pixels));
+  CHECK(!dt_mobile_xtrans_restore(&cache, &key, restored));
+  dt_mobile_xtrans_store(&cache, &key, pixels);
+  pixels[0] = 2.0f;
+  dt_mobile_xtrans_key_t next = key;
+  dt_mobile_xtrans_digest(&next, sensor);
+  CHECK(dt_mobile_xtrans_restore(&cache, &next, restored));
+  CHECK(restored[0] == 1.0f);
+  restored[0] = 3.0f;
+  CHECK(dt_mobile_xtrans_restore(&cache, &next, restored));
+  CHECK(restored[0] == 1.0f);
+
+  // a single edited photosite anywhere in the input must invalidate the preview
+  for(size_t k = 0; k <= DT_MOBILE_XTRANS_CHUNKS; k++)
+  {
+    const size_t i = k * (G_N_ELEMENTS(sensor) - 1) / DT_MOBILE_XTRANS_CHUNKS;
+    sensor[i] = 1.0f;
+    dt_mobile_xtrans_digest(&next, sensor);
+    CHECK(!dt_mobile_xtrans_restore(&cache, &next, restored));
+    CHECK(!cache.pixels);
+    sensor[i] = 0.0f;
+    dt_mobile_xtrans_store(&cache, &key, pixels);
+    CHECK(cache.pixels);
+  }
+  dt_mobile_xtrans_key_t changed[] = { key, key, key, key, key, key, key };
+  changed[0].input.x++;
+  changed[1].output.scale = 0.49f;
+  changed[2].pattern[5][5]++;
+  changed[3].method++;
+  changed[4].smoothing++;
+  changed[5].tile_height--;
+  changed[6].overlap++;
+  for(size_t k = 0; k < G_N_ELEMENTS(changed); k++)
+  {
+    dt_mobile_xtrans_store(&cache, &key, pixels);
+    CHECK(cache.pixels);
+    CHECK(!dt_mobile_xtrans_restore(&cache, &changed[k], restored));
+    CHECK(!cache.pixels);
+  }
+  key.output.width = key.output.height = 2048;
+  CHECK(dt_mobile_xtrans_bytes(&key.output) == 64 * DT_MEGA);
+  key.output.width++;
+  CHECK(!dt_mobile_xtrans_bytes(&key.output));
+  key.output.width = key.output.height = INT_MAX;
+  CHECK(!dt_mobile_xtrans_bytes(&key.output));
+  key.output.height = 0;
+  CHECK(!dt_mobile_xtrans_bytes(&key.output));
+  return 1;
+
+failed:
+  g_free(cache.pixels);
+  return 0;
+}

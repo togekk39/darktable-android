@@ -1,6 +1,22 @@
 --- a/src/develop/develop.c
 +++ b/src/develop/develop.c
-@@ -4036,19 +4036,11 @@
+@@ -2444,1 +2444,2 @@
++      sqlite3_finalize(stmt);
+       dt_database_release_transaction(darktable.db);
+@@ -2457,3 +2458,4 @@
+-      if(sqlite3_step(stmt) == SQLITE_DONE)
++      const int result = sqlite3_step(stmt);
++      sqlite3_finalize(stmt);
++      if(result == SQLITE_DONE)
+       {
+-        sqlite3_finalize(stmt);
+@@ -2488,3 +2490,5 @@
+     }
+   }
++  else
++    sqlite3_finalize(stmt);
+ }
+@@ -4036,19 +4040,11 @@
  }
  
  /** duplicate a existent module */
@@ -25,7 +41,7 @@
    // we set the multi-instance priority and the iop order
    int pmax = 0;
    for(GList *modules = base->dev->iop; modules; modules = g_list_next(modules))
-@@ -4060,7 +4052,18 @@
+@@ -4060,7 +4056,18 @@
      }
    }
    // create a unique multi-priority
@@ -45,7 +61,7 @@
    dt_iop_update_multi_priority(module, pmax);
  
    // add this new module position into the iop-order-list
-@@ -4070,12 +4073,12 @@
+@@ -4070,12 +4077,12 @@
    // module does not have the same name. Indeed the multi_priority are
    // always rebased to start from 0, to it may be the case that the
    // same multi_name be generated when duplicating a module.
@@ -60,7 +76,7 @@
      gboolean dup = FALSE;
  
      for(GList *modules = base->dev->iop; modules; modules = g_list_next(modules))
-@@ -4115,6 +4118,8 @@
+@@ -4115,6 +4122,8 @@
    // that's all. rest of insertion is gui work !
    return module;
  }

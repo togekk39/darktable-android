@@ -12,6 +12,7 @@ configuration never applies these patches or compiles these fragments.
 | Module | Reason for an internal adapter |
 | --- | --- |
 | AgX | Reuse private pivot, gamma and primaries helpers while separating their GTK updates. |
+| Demosaic | Reuse the Markesteijn tile grid and the CPU resampler to produce a scaled X-Trans preview in bands. |
 | Exposure | Expose upstream's effective-exposure proxy for the selected headless instance. |
 | Filmic RGB | Apply bounded source-range edits, then reuse upstream's output-power calculation. |
 | Lens correction | Resolve private Lensfun defaults, capability flags and catalogs; retain crop fallback for an unknown camera body. |
