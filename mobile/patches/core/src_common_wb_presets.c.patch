@@ -1,0 +1,37 @@
+--- a/src/common/wb_presets.c
++++ b/src/common/wb_presets.c
+@@ -95,2 +95,2 @@
+-int wb_presets_size = 10000;
++int wb_presets_size = 0;
+ int wb_presets_count = 0;
+@@ -104,1 +104,2 @@
+ dt_wb_data *wb_presets;
++#include "mobile/adapters/common/wb_presets.inc"
+@@ -118,3 +119,5 @@
+ void dt_wb_presets_init(const char *alternative)
+ {
++  dt_mobile_wb_presets_cleanup();
++  wb_presets_size = 10000;
+   wb_presets = calloc(sizeof(dt_wb_data), wb_presets_size);
+@@ -125,2 +128,3 @@
+     return;
+   }
++  _wb_preset_strings = g_ptr_array_new_with_free_func(g_free);
+@@ -197,3 +201,3 @@
+     wb_presets[wb_presets_count].make =
+-      g_strdup(json_reader_get_string_value(reader));
++      _own_wb_string(g_strdup(json_reader_get_string_value(reader)));
+     json_reader_end_member(reader);
+@@ -219,2 +223,2 @@
+       wb_presets[wb_presets_count].model =
+-        g_strdup(json_reader_get_string_value(reader));
++        _own_wb_string(g_strdup(json_reader_get_string_value(reader)));
+@@ -233,3 +237,2 @@
+         // we point to the same make/model string, save some memory
+-        // this is ok as we never deallocate this struct.
+         if(wb_presets[wb_presets_count].make == NULL)
+@@ -245,3 +248,3 @@
+         wb_presets[wb_presets_count].name =
+-          g_utf8_strdown(json_reader_get_string_value(reader), -1);
++          _own_wb_string(g_utf8_strdown(json_reader_get_string_value(reader), -1));
+         json_reader_end_member(reader);

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="b1_title">RAW performance test</string>
+    <string name="b1_start">Start quick check</string>
+    <string name="b1_again">New quick check</string>
+    <string name="b1_save">Save b1.json</string>
+    <string name="b1_scope">The quick check tests GPR, DNG and RAF once each with memory sampling. It opens each sample, changes exposure, undoes and redoes the edit, and exports one full-size PNG. The full test repeats 20 pairs per sample and may heat the phone.</string>
+    <string name="b1_conditions">The first run downloads a 31 MB RAF from GitHub. No photos or results are uploaded. Let the phone cool first. Keep this screen open and the power source unchanged. Save the report before running again.</string>
+    <string name="b1_limits">A new test replaces the last report. Resume keeps completed measurements on this build. Startup and full crash and ANR logs require external tools.</string>
+    <string name="b1_prepare">Preparing %1$s…</string>
+    <string name="b1_measuring">%1$s · Pairs complete %2$d / %3$d</string>
+    <string name="b1_running">Keep this screen open. Each pair runs once with memory sampling and once without it.</string>
+    <string name="b1_complete">On-device test complete</string>
+    <string name="b1_partial">%1$s · Pairs recorded %2$d / %3$d</string>
+    <string name="b1_cancelled">Test stopped. You can save the incomplete report.</string>
+    <string name="b1_interrupted">The previous test was interrupted. You can save the recovered report.</string>
+    <string name="b1_power">Power source changed. Keep the phone plugged in or unplugged throughout the next test.</string>
+    <string name="b1_heat">Android reported heat. The test stopped. Let the phone cool before continuing.</string>
+    <string name="b1_raf_error">Cannot download or verify the RAF. Check your connection and free storage, then retry.</string>
+    <string name="b1_storage_error">Check available storage. The latest results may only be available on this screen.</string>
+    <string name="b1_error">Test incomplete. Save the report to see which step failed.</string>
+    <string name="b1_saved">Report saved.</string>
+    <string name="b1_save_error">Could not save the report. Try another location.</string>
+    <string name="b1_result">%1$s · Paired trials (%2$d)</string>
+    <string name="b1_times">Time (ms)</string>
+    <string name="b1_preview">First preview</string>
+    <string name="b1_exposure">Exposure +1 EV</string>
+    <string name="b1_export">PNG export</string>
+    <string name="b1_pss">Peak PSS (MiB)</string>
+    <string name="b1_full">New full test · 123 exports</string>
+    <string name="b1_quick_running">Keep this screen open. One measured export per sample.</string>
+    <string name="b1_quick_complete">Quick check complete · one measurement per sample</string>
+    <string name="b1_segmented">Full test completed in separate sessions</string>
+    <string name="b1_single">Single run</string>
+    <string name="b1_workflow">Total workflow</string>
+    <string name="b1_resume">Resume · %1$d / %2$d</string>
+    <string name="b1_memory">Stopped to protect memory. Save the report. Wait until the app has restarted before continuing.</string>
+    <string name="b1_incompatible">Cannot resume with this APK or device. Save the previous report before starting again.</string>
+</resources>

@@ -11,6 +11,8 @@ extern "C" {
 #define DT_IOP_LOWEST_TINT 0.135
 #define DT_IOP_HIGHEST_TINT 2.326
 
+void dt_mobile_wb_presets_cleanup(void);
+
 /* Calls the temperature module's current upstream calculations extracted into
  * the build tree. The tracked upstream implementation remains untouched. */
 cmsCIEXYZ dt_whitebalance_temperature_to_XYZ(double kelvin);

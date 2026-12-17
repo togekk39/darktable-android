@@ -1,0 +1,101 @@
+--- a/src/common/interpolation.c
++++ b/src/common/interpolation.c
+@@ -18,4 +18,5 @@
+ 
+ #include "common/interpolation.h"
++#include "imageio/xtrans_preview.h"
+ #include "common/darktable.h"
+ #include "common/math.h"
+@@ -990,5 +991,5 @@
+ // xshift and yshift are the position of the first output pixel in the
+ // output image, the input buffer starts at input position 0
+-static void _resample(const dt_interpolation_t *itor,
++static gboolean _resample(const dt_interpolation_t *itor,
+                       float *out,
+                       const dt_iop_roi_t *const roi_out,
+@@ -996,10 +997,13 @@
+                       const dt_iop_roi_t *const roi_in,
+                       const float xshift,
+-                      const float yshift)
+-{
++                      const float yshift,
++                      const int first_row,
++                      const int past_row)
++{
++  gboolean done = FALSE;
+   if(out == NULL)
+   {
+     dt_print(DT_DEBUG_ALWAYS, "[dt_interpolation_resample] no valid output buffer");
+-    return;
++    return FALSE;
+   }
+ 
+@@ -1054,5 +1058,5 @@
+                     roi_in->width, roi_in->height);
+     // All done, so easy case
+-    return;
++    return TRUE;
+   }
+ 
+@@ -1067,4 +1071,17 @@
+                               &vlength, &vkernel, &vindex, &vmeta))
+     goto exit;
++
++  // plan in full-image coordinates to keep identical tap positions and
++  // weights across band boundaries, then address the available rows
++  if(first_row || past_row != roi_in->height)
++    for(int y = 0; y < roi_out->height; y++)
++    {
++      int *index = vindex + vmeta[3 * y + 2];
++      for(int k = 0; k < vlength[y]; k++)
++      {
++        if(index[k] < first_row || index[k] >= past_row) goto exit;
++        index[k] -= first_row;
++      }
++    }
+ 
+   int vmaxtaps = 0;
+@@ -1162,4 +1179,5 @@
+   }
+   dt_omploop_sfence();
++  done = TRUE;
+ 
+ exit:
+@@ -1171,4 +1189,23 @@
+   dt_free_align(scratch);
+   _show_2_times(&start, &mid, "resample_plain");
++  return done;
++}
++
++gboolean dt_mobile_resample_xtrans_rows(const dt_mobile_xtrans_key_t *key,
++                                         float *out, const float *in,
++                                         const int first_row, const int past_row,
++                                         const int dst_first, const int dst_past)
++{
++  if(!out || !in || key->input.width <= 0 || key->output.width <= 0
++     || first_row < 0 || first_row >= past_row || past_row > key->input.height
++     || dst_first < 0 || dst_first >= dst_past || dst_past > key->output.height
++     || !(key->output.scale > 0.0f && key->output.scale < 1.0f))
++    return FALSE;
++  const dt_interpolation_t *itor = dt_interpolation_new(DT_INTERPOLATION_USERPREF);
++  dt_iop_roi_t dst = key->output;
++  dst.x = dst.y = 0;
++  dst.height = dst_past - dst_first;
++  return _resample(itor, out + (size_t)4 * dst.width * dst_first, &dst,
++                   in, &key->input, 0, dst_first, first_row, past_row);
+ }
+ 
+@@ -1182,5 +1219,5 @@
+                                const dt_iop_roi_t *const roi_in)
+ {
+-  _resample(itor, out, roi_out, in, roi_in, MAX(0, roi_out->x), MAX(0, roi_out->y));
++  _resample(itor, out, roi_out, in, roi_in, MAX(0, roi_out->x), MAX(0, roi_out->y), 0, roi_in->height);
+ }
+ 
+@@ -1219,5 +1256,5 @@
+   _resample(itor, out, &oroi, in, &iroi,
+             roi_out->x - roi_in->x * roi_out->scale,
+-            roi_out->y - roi_in->y * roi_out->scale);
++            roi_out->y - roi_in->y * roi_out->scale, 0, roi_in->height);
+ }
+ 
