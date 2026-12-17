@@ -379,8 +379,8 @@ instrumentation APK was built. That local run had no attached phone.
    on an unlocked physical ARM64 Android 8.0 or newer phone. A temporary PR
    signing key may conflict with an installed development build. Keep your
    existing data safe if Android refuses the update.
-2. Open the app with no photo selected. Tap **RAW performance test** and
-   **Start quick check**. In Traditional Chinese, use **RAW 效能測試** then
+2. Open the app with no photo selected. Tap **test RAW performance** and
+   **start quick check**. In Traditional Chinese, use **RAW 效能測試** then
    **開始快速測試**.
    The first run needs a network connection to fetch a 31 MB RAF from the
    pinned darktable-tests revision on GitHub. A verified copy stays in
@@ -391,9 +391,9 @@ instrumentation APK was built. That local run had no attached phone.
    total. Each workflow checks the source and cached hashes, preview
    changes, exact undo/redo, PNG dimensions and sampled decoding. The app
    deletes each temporary PNG. Quick measurements include sampling overhead.
-4. Tap **Save b1.json** and choose a destination in the system file picker.
+4. Tap **save b1.json** and choose a destination in the system file picker.
    The app sends no results to a server. Save the latest report before
-   starting a new run. **New full test** is optional. It can heat the
+   starting a new run. **new full test** is optional. It can heat the
    phone considerably. It runs one warmup and 20 alternating pairs per
    sample (123 exports in an uninterrupted run).
 
@@ -409,7 +409,7 @@ applies between sessions so a temporary peak during export can subside.
 
 After an interruption, save the report. Let the phone cool and restore the
 same power source. For a memory stop, let the app process restart first.
-Choose **Resume** to keep completed work on the same APK and device.
+Choose **resume** to keep completed work on the same APK and device.
 The app resumes its private checkpoint, never an imported file. A partial
 pair is discarded and retried. Full runs warm up again on the unfinished
 sample. Starting a new test replaces the checkpoint. Older v1 reports
