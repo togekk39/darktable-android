@@ -9,3 +9,36 @@
    memset(pipe->mask_distort_buf, 0, sizeof(pipe->mask_distort_buf));
    memset(pipe->mask_distort_buf_size, 0, sizeof(pipe->mask_distort_buf_size));
    pipe->mask_cache_size = 0;
+@@ -2319,4 +2321,6 @@
+       || (pipe->changed != DT_DEV_PIPE_UNCHANGED && pipe->changed != DT_DEV_PIPE_ZOOMED);
+ }
++
++#include "mobile/adapters/develop/xtrans_preview.inc"
+ 
+ // recursive helper for process, returns TRUE in case of unfinished work or error
+@@ -2593,4 +2597,17 @@
+   piece->processed_roi_out = *roi_out;
+ 
++  if(pipe->xtrans_preview && dt_iop_module_is(module, "demosaic")
++     && _mobile_xtrans_reuse(pipe, piece))
++  {
++    const dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
++    const size_t bytes = dt_mobile_xtrans_bytes(roi_out);
++    dt_dev_pixelpipe_cache_get(pipe, hash, bytes, output, out_format, module, FALSE);
++    if(!*output) return TRUE;
++    **out_format = piece->dsc_out = pipe->dsc = cache->descriptor;
++    memcpy(*output, cache->pixels, bytes);
++    dt_print(DT_DEBUG_PERF, "[dev_pixelpipe] reused X-Trans preview");
++    return FALSE;
++  }
++
+   if(_dev_pixelpipe_process_rec(pipe, dev, &input, &cl_mem_input, &input_format, &roi_in,
+                                 g_list_previous(modules),
+@@ -3572,4 +3589,7 @@
+   // in case we get this buffer from the cache in the future, cache some stuff:
+   **out_format = piece->dsc_out = pipe->dsc;
++  if(pipe->xtrans_preview && pipe->xtrans_preview->from_sensor
++     && dt_iop_module_is(module, "demosaic"))
++    pipe->xtrans_preview->descriptor = pipe->dsc;
+ 
+   // special cases for active modules with available gui

@@ -12,11 +12,11 @@
 +#include "mobile/adapters/iop/xtrans_preview.inc"
  #include "iop/demosaicing/passthrough.c"
  #include "iop/demosaicing/ppg.c"
-@@ -982,4 +984,32 @@
+@@ -982,4 +984,35 @@
        num_tiles, tile_height, overlap);
  
 +  dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
-+  dt_mobile_xtrans_key_t key;
++  dt_mobile_xtrans_key_t key = { 0 };
 +  if(cache && is_xtrans && !true_monochrome && !is_4bayer && !direct && !run_fast && no_masking
 +     && !dual && !do_capture && !pipe->want_detail_mask && !_gain_map(self, piece)
 +     && (method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
@@ -29,8 +29,11 @@
 +    key.tile_height = tile_height;
 +    key.overlap = overlap;
 +    memcpy(key.pattern, xtrans, sizeof(key.pattern));
-+    dt_mobile_xtrans_digest(&key, in);
-+    if(dt_mobile_xtrans_restore(cache, &key, o)) return;
++    if(!cache->from_sensor)
++    {
++      dt_mobile_xtrans_digest(&key, in);
++      if(dt_mobile_xtrans_restore(cache, &key, o)) return;
++    }
 +    if(d->color_smoothing == DT_DEMOSAIC_SMOOTH_OFF
 +       && _mobile_xtrans_bands(&key, in, o, filters))
 +    {
@@ -45,7 +48,7 @@
 +  }
    float *out = direct ? (float *)o : dt_iop_image_alloc(width, height, 4);
    if(!out)
-@@ -1073,5 +1103,8 @@
+@@ -1073,5 +1106,8 @@
            xtrans_fdc_interpolate(t_out, t_in, width, t_rows, xtrans, exif_iso);
          else if(method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
 -          xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters);
@@ -55,7 +58,7 @@
 +        }
          else
            vng_interpolate(t_out, t_in, width, t_rows, filters, xtrans, FALSE);
-@@ -1129,4 +1162,5 @@
+@@ -1129,4 +1165,5 @@
      dt_iop_clip_and_zoom_roi((float *)o, out, roi_out, roi_in);
      dt_free_align(out);
 +    if(cache) dt_mobile_xtrans_store(cache, &key, o);

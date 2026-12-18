@@ -230,6 +230,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                 try {
                     val updated = withContext(nativeDispatcher) {
                         val handle = active.handle()
+                        active.previews.clear()
                         val output = NativeCore.setToneEqualizerTarget(handle, point.module, point.exposure,
                             request.target, request.gestureId)
                         changed = true
@@ -403,12 +404,12 @@ class EditorViewModel internal constructor(application: Application, internal va
 
     fun undo() {
         if((mutableState.value as? EditorState.Ready)?.history?.canUndo != true) return
-        edit { NativeCore.undo(it) }
+        editWithSelection(historyMove = true) { NativeCore.undo(it); null }
     }
 
     fun redo() {
         if((mutableState.value as? EditorState.Ready)?.history?.canRedo != true) return
-        edit { NativeCore.redo(it) }
+        editWithSelection(historyMove = true) { NativeCore.redo(it); null }
     }
 
     fun refreshPreview() = editWithSelection(changesNativeState = false) { null }
@@ -416,6 +417,7 @@ class EditorViewModel internal constructor(application: Application, internal va
     private fun edit(change: (Long) -> Unit) = editWithSelection { handle -> change(handle); null }
 
     private fun editWithSelection(changesNativeState: Boolean = true, retainMaskPhotoModule: String? = null,
+                                  historyMove: Boolean = false,
                                   change: (Long) -> String?) {
         val current = mutableState.value as? EditorState.Ready ?: return
         val currentSession = session ?: return
@@ -431,7 +433,10 @@ class EditorViewModel internal constructor(application: Application, internal va
                     preferredSelection = change(handle)
                     changed = changesNativeState
                     val modules = parseModules(NativeCore.listModules(handle))
-                    val preview = render(handle)
+                    val history = parseEditHistory(NativeCore.history(handle))
+                    val preview = currentSession.previews.render(current, modules, history, historyMove) {
+                        render(handle)
+                    }
                     val maskSelection = retainMaskPhotoModule?.let { operation ->
                         runCatching {
                             parseMaskPhotoPoints(NativeCore.maskPhotoPoints(handle, operation))?.let { points ->
@@ -441,7 +446,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                     }
                     current.copy(preview = preview, previewCurrent = true, modules = modules,
                         toneSample = null, maskPhotoSelection = maskSelection,
-                        history = parseEditHistory(NativeCore.history(handle)), notice = null,
+                        history = history, notice = null,
                         selectedModule = retainModuleSelection(modules, preferredSelection ?: current.selectedModule))
                 }
                 if(request == generation.get()) mutableState.value = updated
@@ -451,6 +456,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                     // A native edit may have committed before preview rendering failed.
                     // Keep history controls and tool values aligned with that session.
                     val recovered = withContext(nativeDispatcher) {
+                        currentSession.previews.clear()
                         runCatching {
                             val handle = currentSession.handle()
                             val modules = parseModules(NativeCore.listModules(handle))
@@ -503,6 +509,7 @@ class EditorViewModel internal constructor(application: Application, internal va
             var failureMessage: String? = null
             try {
                 withContext(nativeDispatcher) {
+                    currentSession.previews.clear()
                     // Reuse the current session's advertised encoder, not metadata reconstructed
                     // after a document-picker or activity recreation.
                     val installed = checkNotNull(current.exportFormats.firstOrNull { it.id == format.id }) {
@@ -619,10 +626,12 @@ class EditorViewModel internal constructor(application: Application, internal va
 
 /** Only the owning job uses the handle; close waits for that job to finish. */
 private class NativeSession(private var pointer: Long, val assetsDirectory: File) {
+    val previews = PreviewHistory()
     init { check(pointer != 0L) { "The native engine returned an invalid session" } }
     @Synchronized fun handle(): Long = pointer.also { check(it != 0L) { "The image session is closed" } }
     @Synchronized fun cancel() { if(pointer != 0L) NativeCore.cancel(pointer) }
     @Synchronized fun close() {
+        previews.clear()
         if(pointer != 0L) {
             val closing = pointer
             pointer = 0L

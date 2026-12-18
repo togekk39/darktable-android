@@ -3,6 +3,10 @@
 
 ## Unreleased
 
+- Fujifilm X-Trans RAF previews can open faster and update faster
+  when adjusting exposure. Undo and Redo can reuse the last preview
+  for simple edits.
+
 - Development builds can run a RAW performance test from the empty editor
   and save the results as `b1.json` without a computer. The quick check
   processes three samples once each. Tests stop on heat or memory warnings
