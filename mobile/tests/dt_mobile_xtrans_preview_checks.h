@@ -2,6 +2,7 @@
 #pragma once
 
 #include "common/interpolation.h"
+#include "imageio/png_filter.h"
 #include "imageio/xtrans_preview.h"
 #include <limits.h>
 
@@ -35,6 +36,24 @@ failed:
   return 0;
 }
 
+static int mobile_png_filter_checks(void)
+{
+  uint8_t pixels[128][128][4] = { 0 };
+  uint8_t *data = &pixels[0][0][0];
+  CHECK(!dt_mobile_png_use_huffman(NULL, 128, 128));
+  for(int y = 0; y < 128; y++)
+    for(int x = 0; x < 128; x++) pixels[y][x][3] = x + y;
+  // alpha alone does not make a flat RGB image detailed
+  CHECK(!dt_mobile_png_use_huffman(data, 128, 128));
+  for(int y = 0; y < 128; y++)
+    for(int x = 0; x < 128; x++) pixels[y][x][0] = x + y;
+  CHECK(dt_mobile_png_use_huffman(data, 128, 128));
+  CHECK(!dt_mobile_png_use_huffman(data, 127, 128));
+  return 1;
+failed:
+  return 0;
+}
+
 static int mobile_export_buffer_checks(void)
 {
   dt_dev_pixelpipe_t *pipe = g_new0(dt_dev_pixelpipe_t, 1);
@@ -51,6 +70,28 @@ static int mobile_export_buffer_checks(void)
     CHECK(!pipe->cache.data[1 - active]);
     dt_dev_pixelpipe_cache_cleanup(pipe);
   }
+  pipe->backbuf = NULL;
+  CHECK(dt_dev_pixelpipe_cache_init(pipe, DT_PIPECACHE_MIN, 0, 0));
+  CHECK(!pipe->cache.allmem);
+  const dt_iop_roi_t roi = { 0, 0, 13, 67, 1.0f };
+  const size_t stride = roi.width * sizeof(dt_aligned_pixel_t);
+  void *input = NULL, *spare = NULL;
+  dt_iop_buffer_dsc_t *format = &pipe->dsc;
+  dt_dev_pixelpipe_cache_get(pipe, DT_INVALID_HASH, stride * 33, &spare, &format, NULL, FALSE);
+  dt_dev_pixelpipe_cache_get(pipe, DT_INVALID_HASH, stride * 67, &input, &format, NULL, FALSE);
+  CHECK(spare && input && pipe->cache.allmem == stride * 100);
+  CHECK(dt_mobile_xtrans_export_rows(&pipe->cache, input, format, &roi) == 32);
+  CHECK(!dt_mobile_xtrans_export_rows(&pipe->cache, spare, format, &roi));
+  CHECK(!dt_mobile_xtrans_export_rows(&pipe->cache, input, &pipe->dsc, &roi));
+  dt_iop_roi_t oversized = roi;
+  oversized.height++;
+  CHECK(!dt_mobile_xtrans_export_rows(&pipe->cache, input, format, &oversized));
+  dt_mobile_xtrans_cache_t preview = { 0 };
+  pipe->xtrans_preview = &preview;
+  pipe->image.buf_dsc.filters = 9u;
+  dt_dev_pixelpipe_cache_get(pipe, DT_INVALID_HASH, stride * 4, &spare, &format, NULL, FALSE);
+  CHECK(spare && pipe->cache.allmem == stride * 71 && pipe->cache.data[0] == input);
+  dt_dev_pixelpipe_cache_cleanup(pipe);
   g_free(pipe);
   return 1;
 failed:
@@ -63,6 +104,7 @@ static int mobile_xtrans_preview_checks(void)
 {
   dt_mobile_xtrans_cache_t cache = { .pixels = NULL };
   CHECK(mobile_xtrans_row_checks());
+  CHECK(mobile_png_filter_checks());
   CHECK(mobile_export_buffer_checks());
   dt_mobile_xtrans_key_t key = {
     .input = { 0, 0, 17, 19, 1.0f },

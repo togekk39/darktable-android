@@ -43,7 +43,21 @@
  {
    dt_develop_t dev;
    dt_dev_init(&dev, FALSE);
-@@ -1137,6 +1140,18 @@
+@@ -1127,9 +1130,12 @@
+   dt_times_t start;
+   dt_get_perf_times(&start);
+   dt_dev_pixelpipe_t pipe;
++  // start the two mobile X-Trans cache lines empty and grow each on demand
++  const gboolean compact = cancel && !thumbnail_export && img->buf_dsc.filters == 9u;
+   gboolean res = thumbnail_export
+     ? dt_dev_pixelpipe_init_thumbnail(&pipe, wd, ht)
+-    : dt_dev_pixelpipe_init_export(&pipe, wd, ht, format->levels(format_params), layers);
++    : dt_dev_pixelpipe_init_export(&pipe, compact ? 0 : wd, compact ? 0 : ht,
++                                   format->levels(format_params), layers);
+   if(!res)
+   {
+     dt_control_log(
+@@ -1137,6 +1143,19 @@
          " for export or buy more memory."),
        thumbnail_export ? C_("noun", "thumbnail export") : C_("noun", "export"));
      goto error;
@@ -54,6 +68,7 @@
 +    g_mutex_lock(&cancel->mutex);
 +    cancel->pipe = &pipe;
 +    pipe.toneequal_sample = cancel->toneequal_sample;
++    pipe.mobile_xtrans_export = compact && !preview_pixels && !pipe.toneequal_sample;
 +    if(preview_pixels && !pipe.toneequal_sample)
 +      pipe.xtrans_preview = &cancel->xtrans_preview;
 +    if(cancel->cancelled)
@@ -62,7 +77,7 @@
    }
  
    const int final_history_end = history_end == -1 ? dev.history_end : history_end;
-@@ -1237,6 +1252,13 @@
+@@ -1237,6 +1256,13 @@
                               buf.width, buf.height, buf.iscale);
    dt_dev_pixelpipe_create_nodes(&pipe, &dev);
    dt_dev_pixelpipe_synch_all(&pipe, &dev);
@@ -76,7 +91,7 @@
  
    if(darktable.unmuted & DT_DEBUG_IMAGEIO)
    {
-@@ -1338,6 +1360,12 @@
+@@ -1338,6 +1364,12 @@
  
    const int processed_width = floor(scale * pipe.processed_width);
    const int processed_height = floor(scale * pipe.processed_height);
@@ -89,7 +104,8 @@
    if(scale == max_possible_scale && !thumbnail_export)
      dt_control_log(_("export reduced to %dx%d because of memory restrictions"),
              processed_width, processed_height);
-@@ -1414,7 +1442,9 @@
+@@ -1413,9 +1445,11 @@
+   uint8_t *buf8 = NULL;
    if(bpp == 8)
    {
 +    if(cancel) dt_dev_pixelpipe_cache_checkmem(&pipe, TRUE);
@@ -100,7 +116,11 @@
 +    buf8 = preview_pixels ? malloc(bytes) : dt_alloc_align_uint8(bytes);
      if(!buf8)
      {
-@@ -1477,3 +1507,10 @@
+       dt_print(DT_DEBUG_ALWAYS,
+@@ -1474,7 +1508,14 @@
+     md_flags_set = metadata ? (metadata->flags & meta_all) == meta_all : FALSE;
+   }
+ 
 -  if(!ignore_exif && md_flags_set)
 +  if(preview_pixels)
 +  {
@@ -112,7 +132,8 @@
 +  else if(!ignore_exif && md_flags_set)
    {
      uint8_t *exif_profile = NULL; // Exif data should be 65536 bytes
-@@ -1515,6 +1552,12 @@
+                                   // max, but if original size is
+@@ -1515,6 +1556,12 @@
      // no need to cancel the export if this fail
    }
  
@@ -125,7 +146,7 @@
    dt_dev_pixelpipe_cleanup(&pipe);
    dt_dev_cleanup(&dev);
    dt_mipmap_cache_release(&buf);
-@@ -1553,6 +1596,12 @@
+@@ -1553,6 +1600,12 @@
    return FALSE; // success
  
  error:
@@ -138,7 +159,7 @@
    dt_dev_pixelpipe_cleanup(&pipe);
  error_early:
    dt_dev_cleanup(&dev);
-@@ -1563,6 +1612,8 @@
+@@ -1563,6 +1616,8 @@
    return TRUE;
  }
  
@@ -147,7 +168,7 @@
  
  // fallback read method in case file could not be opened yet.
  // use GraphicsMagick (if supported) to read exotic LDRs
-@@ -1812,6 +1863,8 @@
+@@ -1812,6 +1867,8 @@
    *max_fall = npixels ? (float)(sum / (double)npixels) : 0.0f;
  }
  

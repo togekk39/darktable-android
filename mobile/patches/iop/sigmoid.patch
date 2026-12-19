@@ -1,0 +1,11 @@
+--- a/src/iop/sigmoid.c
++++ b/src/iop/sigmoid.c
+@@ -335,5 +335,7 @@
+   // Rewritten on a stable around zero form:
+   const float film_response = powf(film_fog + clamped_value, film_power);
+-  const float paper_response = magnitude * powf(film_response / (paper_exp + film_response), paper_power);
++  const float ratio = film_response / (paper_exp + film_response);
++  // zero skew gives a unit exponent for every channel of every pixel
++  const float paper_response = magnitude * (paper_power == 1.0f ? ratio : powf(ratio, paper_power));
+ 
+   // Safety check for very large floats that cause numerical errors
