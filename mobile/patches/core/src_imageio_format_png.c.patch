@@ -1,19 +1,51 @@
 --- a/src/imageio/format/png.c
 +++ b/src/imageio/format/png.c
-@@ -29,2 +29,3 @@
+@@ -28,4 +28,7 @@
+ #include "common/darktable.h"
  #include "control/conf.h"
 +#include "develop/pixelpipe.h"
++#include "imageio/png_filter.h"
++#include "mobile/adapters/imageio/png_bands.inc"
  #include "imageio/imageio_common.h"
-@@ -230,6 +231,11 @@
-   png_set_compression_level(png_ptr, p->compression);
-   png_set_compression_mem_level(png_ptr, 8);
--  png_set_compression_strategy(png_ptr, Z_DEFAULT_STRATEGY);
+ #include "imageio/imageio_module.h"
+@@ -219,6 +222,18 @@
+   }
+ 
 +  // at the default compression level, predict neighboring photo samples
 +  // once per row and encode residuals without a long dictionary search
 +  const gboolean fast_photo = p->bpp == 8 && p->compression == 5
 +    && pipe && dt_image_is_raw(&pipe->image) && !g_strcmp0(darktable.progname, "darktable-mobile");
++  const gboolean huffman = fast_photo && pipe->mobile_xtrans_export
++    && dt_mobile_png_use_huffman(ivoid, width, height);
++  const int workers = MIN(MOBILE_PNG_WORKERS, darktable.num_openmp_threads);
++  // allocate before setjmp so a write error can always release the workspace
++  dt_mobile_png_band_t *const bands =
++    huffman && workers > 1 && width <= (MOBILE_PNG_BYTES - 1) / 3 && (size_t)width * height >= DT_MEGA
++    ? g_try_new(dt_mobile_png_band_t, workers) : NULL;
+   if(setjmp(png_jmpbuf(png_ptr)))
+   {
++    g_free(bands);
+     fclose(f);
+     png_destroy_write_struct(&png_ptr, &info_ptr);
+@@ -230,5 +245,7 @@
+   png_set_compression_level(png_ptr, p->compression);
+   png_set_compression_mem_level(png_ptr, 8);
+-  png_set_compression_strategy(png_ptr, Z_DEFAULT_STRATEGY);
 +  if(fast_photo) png_set_filter(png_ptr, PNG_FILTER_TYPE_BASE, PNG_FILTER_PAETH);
-+  png_set_compression_strategy(png_ptr, fast_photo ? Z_RLE : Z_DEFAULT_STRATEGY);
++  png_set_compression_strategy(png_ptr, huffman ? Z_HUFFMAN_ONLY
++                                               : fast_photo ? Z_RLE : Z_DEFAULT_STRATEGY);
    png_set_compression_window_bits(png_ptr, 15);
    png_set_compression_method(png_ptr, 8);
-   png_set_compression_buffer_size(png_ptr, 8192);
+@@ -377,4 +394,12 @@
+ #endif
+ 
++  if(bands)
++  {
++    _mobile_png_write(png_ptr, bands, workers, ivoid, width, height);
++    g_free(bands);
++    png_destroy_write_struct(&png_ptr, &info_ptr);
++    return fclose(f) != 0;
++  }
++
+   /*
+    * Get rid of filler (OR ALPHA) bytes, pack XRGB/RGBX/ARGB/RGBA into

@@ -78,6 +78,24 @@ internal fun List<EditorModule>.initialControlModule(): String? =
     firstOrNull { it.operation == "exposure" && it.hasEditableControls }?.operation
         ?: firstOrNull { it.hasEditableControls }?.operation
 
+/** Session-local, used only on the native dispatcher. An undo and its redo
+ * usually alternate between two snapshots, even when the preview is cached.
+ * A history position alone can refer to a different edit after branching. */
+internal class ModuleSnapshots {
+    private val entries = LinkedHashMap<String, List<EditorModule>>(2, 0.75f, true)
+
+    fun read(json: String): List<EditorModule> {
+        if(json.length > 512 * 1024) return parseModules(json)
+        entries[json]?.let { return it }
+        val modules = parseModules(json)
+        if(entries.size == 2) entries.remove(entries.keys.first())
+        entries[json] = modules
+        return modules
+    }
+
+    fun clear() = entries.clear()
+}
+
 internal fun parseModules(json: String): List<EditorModule> = JSONArray(json).let { modules ->
     List(modules.length()) { index ->
         val module = modules.getJSONObject(index)

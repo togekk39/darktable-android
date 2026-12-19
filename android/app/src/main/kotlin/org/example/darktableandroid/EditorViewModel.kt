@@ -34,7 +34,7 @@ import org.example.darktableandroid.nativecore.NativeCore
 import org.example.darktableandroid.nativecore.RuntimeAssets
 import org.example.darktableandroid.nativecore.parseExportFormats
 import org.example.darktableandroid.nativecore.parseEditHistory
-import org.example.darktableandroid.nativecore.parseModules
+import org.example.darktableandroid.nativecore.ModuleSnapshots
 import org.example.darktableandroid.nativecore.instanceSource
 import org.example.darktableandroid.nativecore.retainModuleSelection
 import org.example.darktableandroid.nativecore.previewArgbPixels
@@ -42,6 +42,7 @@ import org.example.darktableandroid.nativecore.accepts
 import org.example.darktableandroid.nativecore.textParameterForWrite
 import org.example.darktableandroid.nativecore.MaskPhotoPoints
 import org.example.darktableandroid.nativecore.parseMaskPhotoPoints
+import org.example.darktableandroid.storage.IMAGE_COPY_BUFFER_SIZE
 import org.example.darktableandroid.storage.UriCache
 import org.example.darktableandroid.storage.ToolAssetCache
 
@@ -138,7 +139,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                 mutableState.value = EditorState.Working(EditorState.Stage.RENDERING)
                 val result = withContext(nativeDispatcher) {
                     val handle = active.handle()
-                    EditorState.Ready(uri, request, render(handle), parseModules(NativeCore.listModules(handle)),
+                    EditorState.Ready(uri, request, render(handle), active.modules.read(NativeCore.listModules(handle)),
                         parseExportFormats(NativeCore.listExportFormats(handle)),
                         history = parseEditHistory(NativeCore.history(handle)), sourceName = cached.displayName)
                 }
@@ -235,7 +236,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                             request.target, request.gestureId)
                         changed = true
                         check(output.isFinite()) { "The tone adjustment produced an invalid exposure" }
-                        val modules = parseModules(NativeCore.listModules(handle))
+                        val modules = active.modules.read(NativeCore.listModules(handle))
                         val preview = render(handle)
                         before.copy(preview = preview, previewCurrent = true, modules = modules,
                             history = parseEditHistory(NativeCore.history(handle)), notice = null,
@@ -255,7 +256,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                         val recovered = withContext(nativeDispatcher) {
                             runCatching {
                                 val handle = active.handle()
-                                val modules = parseModules(NativeCore.listModules(handle))
+                                val modules = active.modules.read(NativeCore.listModules(handle))
                                 val output = NativeCore.toneEqualizerOutput(handle, point.module, point.exposure)
                                 before.copy(modules = modules, history = parseEditHistory(NativeCore.history(handle)),
                                     previewCurrent = before.previewCurrent && !changed,
@@ -432,7 +433,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                     val handle = currentSession.handle()
                     preferredSelection = change(handle)
                     changed = changesNativeState
-                    val modules = parseModules(NativeCore.listModules(handle))
+                    val modules = currentSession.modules.read(NativeCore.listModules(handle))
                     val history = parseEditHistory(NativeCore.history(handle))
                     val preview = currentSession.previews.render(current, modules, history, historyMove) {
                         render(handle)
@@ -459,7 +460,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                         currentSession.previews.clear()
                         runCatching {
                             val handle = currentSession.handle()
-                            val modules = parseModules(NativeCore.listModules(handle))
+                            val modules = currentSession.modules.read(NativeCore.listModules(handle))
                             current.copy(modules = modules, history = parseEditHistory(NativeCore.history(handle)),
                                 maskPhotoSelection = current.maskPhotoSelection.takeUnless { changed },
                                 toneSample = current.toneSample.takeUnless { changed },
@@ -529,7 +530,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                     getApplication<Application>().contentResolver.openOutputStream(target, "wt").use { output ->
                         checkNotNull(output) { "The document provider returned no output stream" }
                         temporary!!.inputStream().buffered().use { input ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            val buffer = ByteArray(IMAGE_COPY_BUFFER_SIZE)
                             while(true) {
                                 ensureActive()
                                 val count = input.read(buffer)
@@ -627,11 +628,13 @@ class EditorViewModel internal constructor(application: Application, internal va
 /** Only the owning job uses the handle; close waits for that job to finish. */
 private class NativeSession(private var pointer: Long, val assetsDirectory: File) {
     val previews = PreviewHistory()
+    val modules = ModuleSnapshots()
     init { check(pointer != 0L) { "The native engine returned an invalid session" } }
     @Synchronized fun handle(): Long = pointer.also { check(it != 0L) { "The image session is closed" } }
     @Synchronized fun cancel() { if(pointer != 0L) NativeCore.cancel(pointer) }
     @Synchronized fun close() {
         previews.clear()
+        modules.clear()
         if(pointer != 0L) {
             val closing = pointer
             pointer = 0L
