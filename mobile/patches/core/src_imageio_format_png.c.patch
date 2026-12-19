@@ -21,10 +21,10 @@
 +  // allocate before setjmp so a write error can always release the workspace
 +  dt_mobile_png_band_t *const bands =
 +    huffman && workers > 1 && width <= (MOBILE_PNG_BYTES - 1) / 3 && (size_t)width * height >= DT_MEGA
-+    ? g_try_new(dt_mobile_png_band_t, workers) : NULL;
++    ? _mobile_png_bands_new(workers) : NULL;
    if(setjmp(png_jmpbuf(png_ptr)))
    {
-+    g_free(bands);
++    _mobile_png_bands_free(bands, workers);
      fclose(f);
      png_destroy_write_struct(&png_ptr, &info_ptr);
 @@ -230,5 +245,7 @@
@@ -42,7 +42,7 @@
 +  if(bands)
 +  {
 +    _mobile_png_write(png_ptr, bands, workers, ivoid, width, height);
-+    g_free(bands);
++    _mobile_png_bands_free(bands, workers);
 +    png_destroy_write_struct(&png_ptr, &info_ptr);
 +    return fclose(f) != 0;
 +  }

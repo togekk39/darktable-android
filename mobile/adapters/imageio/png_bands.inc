@@ -1,21 +1,54 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 // limit the working set even on devices with many CPU cores
-enum { MOBILE_PNG_BYTES = 256 * 1024, MOBILE_PNG_WORKERS = 4 };
+enum { MOBILE_PNG_BYTES = 512 * 1024, MOBILE_PNG_WORKERS = 4 };
 
 typedef struct dt_mobile_png_band_t
 {
   uint8_t rows[MOBILE_PNG_BYTES];
-  uint8_t compressed[2 * MOBILE_PNG_BYTES];
+  z_stream stream;
+  uint8_t *compressed;
+  unsigned capacity;
   uLong checksum;
   unsigned size;
 } dt_mobile_png_band_t;
+
+static void _mobile_png_bands_free(dt_mobile_png_band_t *bands, const int workers)
+{
+  if(!bands) return;
+  for(int k = 0; k < workers; k++)
+  {
+    if(bands[k].stream.state) deflateEnd(&bands[k].stream);
+    g_free(bands[k].compressed);
+  }
+  g_free(bands);
+}
+
+static dt_mobile_png_band_t *_mobile_png_bands_new(const int workers)
+{
+  dt_mobile_png_band_t *bands = g_try_new0(dt_mobile_png_band_t, workers);
+  if(!bands) return NULL;
+  for(int k = 0; k < workers; k++)
+  {
+    z_stream *stream = &bands[k].stream;
+    if(deflateInit2(stream, 5, Z_DEFLATED, -15, 8, Z_HUFFMAN_ONLY) != Z_OK) goto failed;
+    // allow an additional empty stored block and alignment for the sync flush
+    bands[k].capacity = deflateBound(stream, MOBILE_PNG_BYTES) + 16;
+    bands[k].compressed = g_try_malloc(bands[k].capacity);
+    if(!bands[k].compressed) goto failed;
+  }
+  return bands;
+
+failed:
+  _mobile_png_bands_free(bands, workers);
+  return NULL;
+}
 
 static inline uint8_t _mobile_paeth(const int value, const int left, const int up, const int corner)
 {
   const int a = up - corner, b = left - corner;
   const int da = abs(a), db = abs(b), dc = abs(a + b);
-  const int predictor = da <= db && da <= dc ? left : db <= dc ? up : corner;
+  const int predictor = MIN(da, db) <= dc ? (da <= db ? left : up) : corner;
   return (uint8_t)(value - predictor);
 }
 
@@ -54,17 +87,16 @@ static void _mobile_png_encode(dt_mobile_png_band_t *band, const uint8_t *rgba, 
   // sync flush aligns each nonfinal block on a byte boundary
   const unsigned bytes = count * row_size;
   band->checksum = adler32(1, band->rows, bytes);
-  z_stream stream = { 0 };
-  if(deflateInit2(&stream, 5, Z_DEFLATED, -15, 8, Z_HUFFMAN_ONLY) != Z_OK) return;
-  stream.next_in = band->rows;
-  stream.avail_in = bytes;
-  stream.next_out = band->compressed;
-  stream.avail_out = sizeof(band->compressed);
-  const int result = deflate(&stream, last ? Z_FINISH : Z_SYNC_FLUSH);
-  if(result == (last ? Z_STREAM_END : Z_OK) && !stream.avail_in && stream.avail_out)
-    band->size = stream.total_out;
-  if(!last) deflateReset(&stream);
-  deflateEnd(&stream);
+  z_stream *stream = &band->stream;
+  stream->next_in = band->rows;
+  stream->avail_in = bytes;
+  stream->next_out = band->compressed;
+  stream->avail_out = band->capacity;
+  const int result = deflate(stream, last ? Z_FINISH : Z_SYNC_FLUSH);
+  if(result != (last ? Z_STREAM_END : Z_OK) || stream->avail_in || !stream->avail_out) return;
+  const unsigned size = stream->total_out;
+  // reuse the allocations without carrying any history into the next band
+  if(deflateReset(stream) == Z_OK) band->size = size;
 }
 
 static void _mobile_png_write(png_structp png, dt_mobile_png_band_t *bands, const int workers,

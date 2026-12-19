@@ -593,6 +593,8 @@ static void visit_fields(dt_iop_module_t *module, const dt_introspection_field_t
        || field->Array.type == DT_INTROSPECTION_TYPE_CHAR || !field->Array.field
        || !field->header.size || field->header.size % field->Array.count
        || field->header.size > (size_t)module->params_size - delta - field->header.offset) return;
+    // check the outer name once, then keep validating each row and component
+    if(!strchr(path, '[') && !dt_mobile_array_exposed(module->op, path)) return;
     const size_t stride = field->header.size / field->Array.count;
     if(field->Array.field->header.offset != field->header.offset
        || field->Array.field->header.type != field->Array.type

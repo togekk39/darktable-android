@@ -46,17 +46,17 @@ static void mobile_png_collect(png_structp png, png_bytep data, png_size_t size)
 
 static int mobile_png_band_checks(void)
 {
-  // two full bands, then a short band that reuses the first worker's storage
-  enum { width = 701, height = 263, pixels = width * height };
+  // reuse both streams before finishing with a short band
+  enum { width = 701, height = 4 * (MOBILE_PNG_BYTES / (3 * width + 1)) + 3, pixels = width * height };
   uint8_t *rgba = g_malloc(4 * pixels);
   uint8_t *rgb = g_malloc(3 * pixels);
-  dt_mobile_png_band_t *bands = g_new(dt_mobile_png_band_t, 2);
+  dt_mobile_png_band_t *bands = _mobile_png_bands_new(2);
   GByteArray *file = g_byte_array_new();
   png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
   png_infop info = png ? png_create_info_struct(png) : NULL;
   png_image image = { .version = PNG_IMAGE_VERSION };
   int success = 0;
-  CHECK(png && info);
+  CHECK(png && info && bands);
   if(setjmp(png_jmpbuf(png))) goto failed;
   for(size_t k = 0; k < 4 * pixels; k++) rgba[k] = (k * 37 + (k >> 5) * 19) & 255;
   png_set_write_fn(png, file, mobile_png_collect, NULL);
@@ -74,7 +74,7 @@ failed:
   png_image_free(&image);
   png_destroy_write_struct(&png, &info);
   g_byte_array_unref(file);
-  g_free(bands);
+  _mobile_png_bands_free(bands, 2);
   g_free(rgb);
   g_free(rgba);
   return success;
