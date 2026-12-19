@@ -21,6 +21,12 @@ static int mobile_xtrans_row_checks(void)
   CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 48, 0, 12));
   CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input + 20 * 33 * 4, 20, 75, 12, 25));
   CHECK(!memcmp(full, bands, sizeof(full)));
+  // mirrored edge taps and interior rows shared by successive output lines
+  memset(bands, 0, sizeof(bands));
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 30, 0, 6));
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input + 6 * 33 * 4, 6, 63, 6, 17));
+  CHECK(dt_mobile_resample_xtrans_rows(&key, bands, input + 39 * 33 * 4, 39, 75, 17, 25));
+  CHECK(!memcmp(full, bands, sizeof(full)));
   // the first rows of the second band need samples from the previous band
   CHECK(!dt_mobile_resample_xtrans_rows(&key, bands, input + 45 * 33 * 4, 45, 75, 12, 25));
   CHECK(!dt_mobile_resample_xtrans_rows(&key, bands, input, 0, 75, 0, 26));
@@ -106,6 +112,30 @@ static int mobile_xtrans_preview_checks(void)
     CHECK(!dt_mobile_xtrans_restore(&cache, &changed[k], restored));
     CHECK(!cache.pixels);
   }
+  // switching key types, changing a sensor sample or resizing must miss
+  uint16_t raw[17 * 19] = { 0 };
+  uint8_t hashes[DT_MOBILE_XTRANS_CHUNKS][32];
+  dt_mobile_xtrans_hash_bytes(hashes, raw, sizeof(raw));
+  raw[0] = raw[G_N_ELEMENTS(raw) - 1] = 1;
+  dt_mobile_xtrans_hash_bytes(next.digest, raw, sizeof(raw));
+  CHECK(memcmp(hashes[0], next.digest[0], 32));
+  CHECK(memcmp(hashes[DT_MOBILE_XTRANS_CHUNKS - 1], next.digest[DT_MOBILE_XTRANS_CHUNKS - 1], 32));
+  dt_mobile_xtrans_store(&cache, &key, pixels);
+  CHECK(!dt_mobile_xtrans_select(&cache, hashes[0], &key.input, &key.output));
+  CHECK(!cache.pixels && cache.from_sensor);
+  dt_mobile_xtrans_store(&cache, &key, pixels);
+  CHECK(dt_mobile_xtrans_select(&cache, hashes[0], &key.input, &key.output));
+  CHECK(!dt_mobile_xtrans_select(&cache, hashes[0], &changed[0].input, &key.output));
+  CHECK(!cache.pixels);
+  dt_mobile_xtrans_store(&cache, &key, pixels);
+  CHECK(!dt_mobile_xtrans_select(&cache, hashes[0], &key.input, &changed[1].output));
+  CHECK(!cache.pixels);
+  dt_mobile_xtrans_store(&cache, &key, pixels);
+  CHECK(!dt_mobile_xtrans_select(&cache, next.digest[0], &key.input, &key.output));
+  CHECK(!cache.pixels);
+  dt_mobile_xtrans_store(&cache, &key, pixels);
+  CHECK(!dt_mobile_xtrans_select(&cache, NULL, &key.input, &key.output));
+  CHECK(!cache.from_sensor && !cache.pixels);
   key.output.width = key.output.height = 2048;
   CHECK(dt_mobile_xtrans_bytes(&key.output) == 64 * DT_MEGA);
   key.output.width++;

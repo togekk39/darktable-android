@@ -23,19 +23,31 @@
 +    return FALSE;
    }
  
-@@ -102,8 +104,9 @@
+@@ -102,9 +104,15 @@
    // extra passes propagates out errors at edges, hence need more padding
    const int pad_tile = (passes == 1) ? 12 : 17;
 -  DT_OMP_FOR()
-+  // distribute independent tile rows across fast and slow CPU cores
-+  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 1) num_threads(darktable.num_openmp_threads))
++  // distribute short runs of tiles across fast and slow CPU cores
++  const int step = TS - 2 * pad_tile;
++  const int columns = (width + step - 1) / step;
++  const int rows = (past_row - first_row + step - 1) / step;
++  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 4) num_threads(darktable.num_openmp_threads))
    // step through TSxTS cells of image, each tile overlapping the
    // prior as interpolation needs a substantial border
 -  for(int top = -pad_tile; top < height - pad_tile; top += TS - (pad_tile*2))
-+  for(int top = first_row - pad_tile; top < past_row - pad_tile; top += TS - (pad_tile*2))
++  for(int tile = 0; tile < rows * columns; tile++)
    {
++    const int top = first_row - pad_tile + (tile / columns) * step;
++    const int left = -pad_tile + (tile % columns) * step;
      char *const buffer = dt_get_perthread(all_buffers, padded_buffer_size);
-@@ -449,7 +452,10 @@
+     // rgb points to ndir TSxTS tiles of 3 channels (R, G, and B)
+@@ -126,5 +134,4 @@
+                                                             + TS * TS * ndir * sizeof(uint8_t));
+ 
+-    for(int left = -pad_tile; left < width - pad_tile; left += TS - (pad_tile*2))
+     {
+       int mrow = MIN(top + TS, height + pad_tile);
+@@ -449,7 +456,10 @@
  
        /* Build homogeneity maps from the derivatives:                   */
 -      memset(homo, 0, sizeof(uint8_t) * ndir * TS * TS);
@@ -47,7 +59,7 @@
 +        float threshold[TS];
          for(int col = pad_homo; col < mcol - pad_homo; col++)
          {
-@@ -457,10 +463,16 @@
+@@ -457,10 +467,16 @@
            for(unsigned d = 0; d < ndir; ++d)
              if(tr > drv[d][row][col]) tr = drv[d][row][col];
 -          tr = fmaxf(8.0f * tr, HOMOGENITY_EPS);
@@ -68,7 +80,7 @@
 +      }
  
        /* Build 5x5 sum of homogeneity maps for each pixel & direction */
-@@ -468,16 +480,18 @@
+@@ -468,16 +484,18 @@
          for(int row = pad_tile; row < mrow - pad_tile; row++)
          {
 -          // start before first column where homo[d][row][col+2] != 0,
@@ -99,7 +111,7 @@
 +            homosum[d][row][col] = sum;
            }
          }
-@@ -512,10 +526,11 @@
+@@ -512,10 +530,11 @@
            }
            for(int c = 0; c < 3; c++)
 -            out[4 * (width * (row + top) + col + left) + c] = fmaxf(0.0f, avg[c]/avg[3]);
