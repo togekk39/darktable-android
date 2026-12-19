@@ -3,6 +3,9 @@
 
 ## Unreleased
 
+- Fujifilm X-Trans RAF previews and full-size exports use less memory.
+  PNG exports of detailed photos can finish faster.
+
 - Fujifilm X-Trans RAF previews can open faster and update faster
   when adjusting exposure. Undo and Redo can reuse the last preview
   for simple edits.

@@ -1,22 +1,28 @@
 --- a/src/develop/pixelpipe_hb.c
 +++ b/src/develop/pixelpipe_hb.c
-@@ -331,6 +331,8 @@
-   pipe->bcache_data = NULL;
+@@ -332,4 +332,7 @@
    pipe->bcache_size = 0;
    pipe->bcache_hash = DT_INVALID_HASH;
 +  pipe->toneequal_sample = NULL;
 +  pipe->xtrans_preview = NULL;
++  pipe->mobile_xtrans_export = FALSE;
    memset(pipe->mask_distort_buf, 0, sizeof(pipe->mask_distort_buf));
    memset(pipe->mask_distort_buf_size, 0, sizeof(pipe->mask_distort_buf_size));
-   pipe->mask_cache_size = 0;
-@@ -2319,4 +2321,6 @@
-       || (pipe->changed != DT_DEV_PIPE_UNCHANGED && pipe->changed != DT_DEV_PIPE_ZOOMED);
+@@ -2320,4 +2323,7 @@
  }
-+
-+#include "mobile/adapters/develop/xtrans_preview.inc"
  
++#include "mobile/adapters/develop/xtrans_preview.inc"
++#include "mobile/adapters/develop/xtrans_export.inc"
++
  // recursive helper for process, returns TRUE in case of unfinished work or error
-@@ -2593,4 +2597,17 @@
+ static gboolean _dev_pixelpipe_process_rec(dt_dev_pixelpipe_t *pipe,
+@@ -2436,4 +2442,5 @@
+                                        output, out_format, NULL, FALSE))
+     {
++      if(!*output) return TRUE;
+       if(roi_in.scale == 1.0f)
+       {
+@@ -2593,4 +2600,17 @@
    piece->processed_roi_out = *roi_out;
  
 +  if(pipe->xtrans_preview && dt_iop_module_is(module, "demosaic")
@@ -34,7 +40,31 @@
 +
    if(_dev_pixelpipe_process_rec(pipe, dev, &input, &cl_mem_input, &input_format, &roi_in,
                                  g_list_previous(modules),
-@@ -3572,4 +3589,7 @@
+@@ -2640,7 +2660,23 @@
+                                 && !memcmp(&roi_in, roi_out, sizeof(struct dt_iop_roi_t));
+ 
++  if(pipe->mobile_xtrans_export && !cl_mem_input)
++  {
++    const int rows = _mobile_export_rows(piece, input, input_format, &roi_in, roi_out);
++    if(rows)
++    {
++      if(_mobile_process_bands(piece, dev, input, input_format, rows, pos))
++        return TRUE;
++      *output = input;
++      *out_format = input_format;
++      **out_format = piece->dsc_out = pipe->dsc;
++      pipe->cache.hash[pipe->cache.calls & 1] = hash;
++      return FALSE;
++    }
++  }
++
+   // reserve new cache line for output
+   dt_dev_pixelpipe_cache_get(pipe, hash, bufsize,
+                              output, out_format, module, important_out && !visualize_mask);
++  if(!*output) return TRUE;
+ 
+   dt_times_t start;
+@@ -3572,4 +3608,7 @@
    // in case we get this buffer from the cache in the future, cache some stuff:
    **out_format = piece->dsc_out = pipe->dsc;
 +  if(pipe->xtrans_preview && pipe->xtrans_preview->from_sensor

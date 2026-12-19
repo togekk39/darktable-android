@@ -10,7 +10,7 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
   const int pad = passes == 1 ? 12 : 17;
   const int border = key->overlap;
   const int rows = border ? key->tile_height - 2 * border
-                          : 12 * (DT_MARKESTEIJN_TS - 2 * pad);
+                          : 6 * (DT_MARKESTEIJN_TS - 2 * pad);
   const float scale = key->output.scale;
   if(height <= rows || !(scale >= 0.125f && scale < 1.0f)) return FALSE;
 
