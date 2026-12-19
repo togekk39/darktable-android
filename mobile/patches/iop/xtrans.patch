@@ -47,7 +47,16 @@
 -    for(int left = -pad_tile; left < width - pad_tile; left += TS - (pad_tile*2))
      {
        int mrow = MIN(top + TS, height + pad_tile);
-@@ -449,7 +456,10 @@
+@@ -141,5 +148,7 @@
+           {
+             const int f = FCNxtrans(row, col, xtrans);
+-            for(int c = 0; c < 3; c++) pix[c] = (c == f) ? fmax(0.0f, in[width * row + col]) : 0.f;
++            const float sample = in[(size_t)width * row + col];
++            pix[0] = pix[1] = pix[2] = 0.0f;
++            if(f < 3) pix[f] = sample > 0.0f ? sample : 0.0f;
+           }
+           else
+@@ -449,7 +458,10 @@
  
        /* Build homogeneity maps from the derivatives:                   */
 -      memset(homo, 0, sizeof(uint8_t) * ndir * TS * TS);
@@ -59,12 +68,12 @@
 +        float threshold[TS];
          for(int col = pad_homo; col < mcol - pad_homo; col++)
          {
-@@ -457,10 +467,16 @@
+@@ -457,10 +469,16 @@
            for(unsigned d = 0; d < ndir; ++d)
              if(tr > drv[d][row][col]) tr = drv[d][row][col];
 -          tr = fmaxf(8.0f * tr, HOMOGENITY_EPS);
 -          for(unsigned d = 0; d < ndir; ++d)
-+          threshold[col] = fmaxf(8.0f * tr, HOMOGENITY_EPS);
++          threshold[col] = MAX(8.0f * tr, HOMOGENITY_EPS);
 +        }
 +        for(unsigned d = 0; d < ndir; ++d)
 +          for(int col = pad_homo; col < mcol - pad_homo; col++)
@@ -80,7 +89,7 @@
 +      }
  
        /* Build 5x5 sum of homogeneity maps for each pixel & direction */
-@@ -468,16 +484,18 @@
+@@ -468,16 +486,18 @@
          for(int row = pad_tile; row < mrow - pad_tile; row++)
          {
 -          // start before first column where homo[d][row][col+2] != 0,
@@ -111,11 +120,50 @@
 +            homosum[d][row][col] = sum;
            }
          }
-@@ -512,10 +530,11 @@
+@@ -487,23 +507,15 @@
+         for(int col = pad_tile; col < mcol - pad_tile; col++)
+         {
+-          uint8_t hm[8] = { 0 };
+-          uint8_t maxval = 0;
+-          for(unsigned d = 0; d < ndir; ++d)
+-          {
+-            hm[d] = homosum[d][row][col];
+-            maxval = (maxval < hm[d] ? hm[d] : maxval);
+-          }
+-          maxval -= maxval >> 3;
+-          for(unsigned d = 0; d < ndir - 4; ++d)
+-          {
+-            if(hm[d] < hm[d + 4])
+-              hm[d] = 0;
+-            else if(hm[d] > hm[d + 4])
+-              hm[d + 4] = 0;
+-          }
++          uint8_t best = 0;
++          for(unsigned d = 0; d < ndir; d++)
++            best = MAX(best, homosum[d][row][col]);
++          const int cutoff = best - (best >> 3);
+           dt_aligned_pixel_t avg = { 0.0f };
+-          for(unsigned d = 0; d < ndir; ++d)
+-          {
+-            if(hm[d] >= maxval)
++          // keep both estimates on a tie. A one-pass tile has no second
++          // group of directions and needs no per-pixel score array
++          for(unsigned d = 0; d < ndir; d++)
++          {
++            const uint8_t score = homosum[d][row][col];
++            if(score >= cutoff && (ndir == 4 || score >= homosum[d ^ 4][row][col]))
+             {
+               for(int c = 0; c < 3; c++) avg[c] += rgb[d][row][col][c];
+@@ -511,11 +523,16 @@
+             }
            }
++          float *const dest = out + 4 * ((size_t)width * (row + top - first_row) + (col + left));
            for(int c = 0; c < 3; c++)
 -            out[4 * (width * (row + top) + col + left) + c] = fmaxf(0.0f, avg[c]/avg[3]);
-+            out[4 * (width * (row + top - first_row) + col + left) + c] = fmaxf(0.0f, avg[c]/avg[3]);
++          {
++            const float value = avg[c] / avg[3];
++            dest[c] = value > 0.0f ? value : 0.0f;
++          }
          }
      }
    }

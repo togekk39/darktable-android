@@ -5,6 +5,9 @@
 #include "imageio/png_filter.h"
 #include "imageio/xtrans_preview.h"
 #include <limits.h>
+#include <png.h>
+#include <zlib.h>
+#include "../adapters/imageio/png_bands.inc"
 
 static int mobile_xtrans_row_checks(void)
 {
@@ -34,6 +37,47 @@ static int mobile_xtrans_row_checks(void)
   return 1;
 failed:
   return 0;
+}
+
+static void mobile_png_collect(png_structp png, png_bytep data, png_size_t size)
+{
+  g_byte_array_append(png_get_io_ptr(png), data, size);
+}
+
+static int mobile_png_band_checks(void)
+{
+  // two full bands, then a short band that reuses the first worker's storage
+  enum { width = 701, height = 263, pixels = width * height };
+  uint8_t *rgba = g_malloc(4 * pixels);
+  uint8_t *rgb = g_malloc(3 * pixels);
+  dt_mobile_png_band_t *bands = g_new(dt_mobile_png_band_t, 2);
+  GByteArray *file = g_byte_array_new();
+  png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+  png_infop info = png ? png_create_info_struct(png) : NULL;
+  png_image image = { .version = PNG_IMAGE_VERSION };
+  int success = 0;
+  CHECK(png && info);
+  if(setjmp(png_jmpbuf(png))) goto failed;
+  for(size_t k = 0; k < 4 * pixels; k++) rgba[k] = (k * 37 + (k >> 5) * 19) & 255;
+  png_set_write_fn(png, file, mobile_png_collect, NULL);
+  png_set_IHDR(png, info, width, height, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+              PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+  png_write_info(png, info);
+  _mobile_png_write(png, bands, 2, rgba, width, height);
+  CHECK(png_image_begin_read_from_memory(&image, file->data, file->len));
+  CHECK(image.width == width && image.height == height);
+  image.format = PNG_FORMAT_RGB;
+  CHECK(png_image_finish_read(&image, NULL, rgb, 0, NULL));
+  for(int k = 0; k < pixels; k++) CHECK(!memcmp(rgb + k * 3, rgba + k * 4, 3));
+  success = 1;
+failed:
+  png_image_free(&image);
+  png_destroy_write_struct(&png, &info);
+  g_byte_array_unref(file);
+  g_free(bands);
+  g_free(rgb);
+  g_free(rgba);
+  return success;
 }
 
 static int mobile_png_filter_checks(void)
@@ -105,6 +149,7 @@ static int mobile_xtrans_preview_checks(void)
   dt_mobile_xtrans_cache_t cache = { .pixels = NULL };
   CHECK(mobile_xtrans_row_checks());
   CHECK(mobile_png_filter_checks());
+  CHECK(mobile_png_band_checks());
   CHECK(mobile_export_buffer_checks());
   dt_mobile_xtrans_key_t key = {
     .input = { 0, 0, 17, 19, 1.0f },

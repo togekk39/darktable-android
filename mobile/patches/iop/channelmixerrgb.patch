@@ -1,0 +1,28 @@
+--- a/src/iop/channelmixerrgb.c
++++ b/src/iop/channelmixerrgb.c
+@@ -911,4 +911,8 @@
+   dt_colormatrix_transpose(XYZ_to_RGB_trans, XYZ_to_RGB);
+ 
++  const gboolean neutral = version == CHANNELMIXERRGB_V_3 && clip
++    && saturation[0] == 0.0f && saturation[1] == 0.0f && saturation[2] == 0.0f
++    && lightness[0] == 0.0f && lightness[1] == 0.0f && lightness[2] == 0.0f;
++
+   DT_OMP_FOR()
+   for(size_t k = 0; k < height * width * 4; k += 4)
+@@ -1017,5 +1021,15 @@
+ 
+     // Apply lightness / saturation adjustment
+-    _luma_chroma(temp_one, saturation, lightness, temp_two, version);
++    if(neutral && isfinite(temp_one[0]) && isfinite(temp_one[1]) && isfinite(temp_one[2]))
++    {
++      // even neutral sliders need both V3 normalizations for dark pixels
++      // and to preserve rounding before the final color conversion
++      float norm = euclidean_norm(temp_one) * INVERSE_SQRT_3;
++      for_three_channels(c) temp_two[c] = temp_one[c] / norm;
++      norm /= euclidean_norm(temp_two) * INVERSE_SQRT_3;
++      for_three_channels(c) temp_two[c] *= norm;
++    }
++    else
++      _luma_chroma(temp_one, saturation, lightness, temp_two, version);
+ 
+     // Clip in LMS
