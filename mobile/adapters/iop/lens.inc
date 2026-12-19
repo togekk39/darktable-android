@@ -160,17 +160,24 @@ static int _mobile_lens_supported(dt_iop_module_t *self, const dt_iop_lens_param
 G_MODULE_EXPORT int dt_iop_mobile_lens_choice_allowed(dt_iop_module_t *self, const char *name, int value)
 {
   if(!self || !name || !self->params || !self->default_params || !self->dev) return 0;
-  const dt_iop_lens_params_t p = _mobile_lens_effective(self);
   if(!strcmp(name, "method")) return value >= (_have_embedded_metadata(self) ? 0 : 1) && value <= 2;
   if(!strcmp(name, "inverse")) return value == 0 || value == 1;
   if(!strcmp(name, "target_geom")) return value >= 1 && value <= 8;
   if(strcmp(name, "modify_flags") || value < 0 || value > 7) return 0;
-  dt_pthread_mutex_lock(&darktable.plugin_threadsafe);
-  lfDatabase *db = _mobile_lens_db(self);
-  const lfCamera *camera = _mobile_lens_camera(db, &p);
-  const lfLens *lens = _mobile_lens_profile(db, camera, &p);
-  const int supported = _mobile_lens_supported(self, &p, camera, lens);
-  dt_pthread_mutex_unlock(&darktable.plugin_threadsafe);
+  const dt_iop_lens_params_t p = _mobile_lens_effective(self);
+  // embedded corrections depend only on the image, even when Lensfun is installed
+  int supported;
+  if(p.method == DT_IOP_LENS_METHOD_LENSFUN)
+  {
+    dt_pthread_mutex_lock(&darktable.plugin_threadsafe);
+    lfDatabase *db = _mobile_lens_db(self);
+    const lfCamera *camera = _mobile_lens_camera(db, &p);
+    const lfLens *lens = _mobile_lens_profile(db, camera, &p);
+    supported = _mobile_lens_supported(self, &p, camera, lens);
+    dt_pthread_mutex_unlock(&darktable.plugin_threadsafe);
+  }
+  else
+    supported = _mobile_lens_supported(self, &p, NULL, NULL);
   if(!supported) return 0;
   if(value == DT_IOP_LENS_MODFLAG_ALL) return 1;
   if(value & ~supported) return 0;

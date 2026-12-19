@@ -2,8 +2,12 @@
 #pragma once
 
 #include "common/interpolation.h"
+#include "imageio/png_filter.h"
 #include "imageio/xtrans_preview.h"
 #include <limits.h>
+#include <png.h>
+#include <zlib.h>
+#include "../adapters/imageio/png_bands.inc"
 
 static int mobile_xtrans_row_checks(void)
 {
@@ -35,6 +39,65 @@ failed:
   return 0;
 }
 
+static void mobile_png_collect(png_structp png, png_bytep data, png_size_t size)
+{
+  g_byte_array_append(png_get_io_ptr(png), data, size);
+}
+
+static int mobile_png_band_checks(void)
+{
+  // reuse both streams before finishing with a short band
+  enum { width = 701, height = 4 * (MOBILE_PNG_BYTES / (3 * width + 1)) + 3, pixels = width * height };
+  uint8_t *rgba = g_malloc(4 * pixels);
+  uint8_t *rgb = g_malloc(3 * pixels);
+  dt_mobile_png_band_t *bands = _mobile_png_bands_new(2);
+  GByteArray *file = g_byte_array_new();
+  png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+  png_infop info = png ? png_create_info_struct(png) : NULL;
+  png_image image = { .version = PNG_IMAGE_VERSION };
+  int success = 0;
+  CHECK(png && info && bands);
+  if(setjmp(png_jmpbuf(png))) goto failed;
+  for(size_t k = 0; k < 4 * pixels; k++) rgba[k] = (k * 37 + (k >> 5) * 19) & 255;
+  png_set_write_fn(png, file, mobile_png_collect, NULL);
+  png_set_IHDR(png, info, width, height, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+              PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+  png_write_info(png, info);
+  _mobile_png_write(png, bands, 2, rgba, width, height);
+  CHECK(png_image_begin_read_from_memory(&image, file->data, file->len));
+  CHECK(image.width == width && image.height == height);
+  image.format = PNG_FORMAT_RGB;
+  CHECK(png_image_finish_read(&image, NULL, rgb, 0, NULL));
+  for(int k = 0; k < pixels; k++) CHECK(!memcmp(rgb + k * 3, rgba + k * 4, 3));
+  success = 1;
+failed:
+  png_image_free(&image);
+  png_destroy_write_struct(&png, &info);
+  g_byte_array_unref(file);
+  _mobile_png_bands_free(bands, 2);
+  g_free(rgb);
+  g_free(rgba);
+  return success;
+}
+
+static int mobile_png_filter_checks(void)
+{
+  uint8_t pixels[128][128][4] = { 0 };
+  uint8_t *data = &pixels[0][0][0];
+  CHECK(!dt_mobile_png_use_huffman(NULL, 128, 128));
+  for(int y = 0; y < 128; y++)
+    for(int x = 0; x < 128; x++) pixels[y][x][3] = x + y;
+  // alpha alone does not make a flat RGB image detailed
+  CHECK(!dt_mobile_png_use_huffman(data, 128, 128));
+  for(int y = 0; y < 128; y++)
+    for(int x = 0; x < 128; x++) pixels[y][x][0] = x + y;
+  CHECK(dt_mobile_png_use_huffman(data, 128, 128));
+  CHECK(!dt_mobile_png_use_huffman(data, 127, 128));
+  return 1;
+failed:
+  return 0;
+}
+
 static int mobile_export_buffer_checks(void)
 {
   dt_dev_pixelpipe_t *pipe = g_new0(dt_dev_pixelpipe_t, 1);
@@ -51,6 +114,28 @@ static int mobile_export_buffer_checks(void)
     CHECK(!pipe->cache.data[1 - active]);
     dt_dev_pixelpipe_cache_cleanup(pipe);
   }
+  pipe->backbuf = NULL;
+  CHECK(dt_dev_pixelpipe_cache_init(pipe, DT_PIPECACHE_MIN, 0, 0));
+  CHECK(!pipe->cache.allmem);
+  const dt_iop_roi_t roi = { 0, 0, 13, 67, 1.0f };
+  const size_t stride = roi.width * sizeof(dt_aligned_pixel_t);
+  void *input = NULL, *spare = NULL;
+  dt_iop_buffer_dsc_t *format = &pipe->dsc;
+  dt_dev_pixelpipe_cache_get(pipe, DT_INVALID_HASH, stride * 33, &spare, &format, NULL, FALSE);
+  dt_dev_pixelpipe_cache_get(pipe, DT_INVALID_HASH, stride * 67, &input, &format, NULL, FALSE);
+  CHECK(spare && input && pipe->cache.allmem == stride * 100);
+  CHECK(dt_mobile_xtrans_export_rows(&pipe->cache, input, format, &roi) == 32);
+  CHECK(!dt_mobile_xtrans_export_rows(&pipe->cache, spare, format, &roi));
+  CHECK(!dt_mobile_xtrans_export_rows(&pipe->cache, input, &pipe->dsc, &roi));
+  dt_iop_roi_t oversized = roi;
+  oversized.height++;
+  CHECK(!dt_mobile_xtrans_export_rows(&pipe->cache, input, format, &oversized));
+  dt_mobile_xtrans_cache_t preview = { 0 };
+  pipe->xtrans_preview = &preview;
+  pipe->image.buf_dsc.filters = 9u;
+  dt_dev_pixelpipe_cache_get(pipe, DT_INVALID_HASH, stride * 4, &spare, &format, NULL, FALSE);
+  CHECK(spare && pipe->cache.allmem == stride * 71 && pipe->cache.data[0] == input);
+  dt_dev_pixelpipe_cache_cleanup(pipe);
   g_free(pipe);
   return 1;
 failed:
@@ -63,6 +148,8 @@ static int mobile_xtrans_preview_checks(void)
 {
   dt_mobile_xtrans_cache_t cache = { .pixels = NULL };
   CHECK(mobile_xtrans_row_checks());
+  CHECK(mobile_png_filter_checks());
+  CHECK(mobile_png_band_checks());
   CHECK(mobile_export_buffer_checks());
   dt_mobile_xtrans_key_t key = {
     .input = { 0, 0, 17, 19, 1.0f },

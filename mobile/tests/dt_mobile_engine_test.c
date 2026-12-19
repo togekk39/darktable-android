@@ -428,6 +428,8 @@ int main(int argc, char **argv)
   ENGINE_OK(dt_mobile_open(argv[1], &session));
   const int preset_count = dt_wb_presets_count();
   CHECK(preset_count > 0 && dt_wb_preset(0)->make);
+  guchar preset_digest[32];
+  mobile_wb_catalog_digest(preset_digest);
   CHECK(mobile_xtrans_preview_checks());
   /* An outstanding history statement prevents sqlite3_close from freeing
    * the in-memory database when the last document closes. */
@@ -687,6 +689,7 @@ int main(int argc, char **argv)
   dt_mobile_free_buffer(formats); formats = NULL;
   dt_mobile_close(session); session = NULL;
   CHECK(dt_wb_presets_count() == 0);
+  CHECK(mobile_wb_catalog_matches_json(data_directory, preset_digest));
   CHECK(runtime_children(temporary_root) == 0);
   /* Android closes its previous document before opening the next one. Verify
    * that dropping the last runtime user does not break the following open. */

@@ -5,8 +5,30 @@
 #include "common/math.h"
 #include "develop/format.h"
 #include "develop/pixelpipe.h"
+#include "develop/pixelpipe_cache.h"
 
 enum { DT_MOBILE_XTRANS_CHUNKS = 16 };
+
+/* borrow the other export cache line only when the input and descriptor
+ * belong to the active line. Each band starts at a cache-line boundary */
+static inline int dt_mobile_xtrans_export_rows(const dt_dev_pixelpipe_cache_t *cache,
+                                              const void *input,
+                                              const dt_iop_buffer_dsc_t *format,
+                                              const dt_iop_roi_t *roi)
+{
+  if(cache->entries != DT_PIPECACHE_MIN || !input || roi->width < 1 || roi->height < 1)
+    return 0;
+  const int active = cache->calls & 1;
+  const int other = active ^ 1;
+  if(cache->data[active] != input || &cache->dsc[active] != format
+     || !cache->data[other] || cache->data[other] == input)
+    return 0;
+  const size_t stride = (size_t)roi->width * sizeof(dt_aligned_pixel_t);
+  if((size_t)roi->height > cache->size[active] / stride) return 0;
+  const size_t bytes = MIN(cache->size[other], 32 * DT_MEGA);
+  const int rows = (bytes / stride) & ~15;
+  return rows < roi->height ? rows : 0;
+}
 
 typedef struct dt_mobile_xtrans_key_t
 {
