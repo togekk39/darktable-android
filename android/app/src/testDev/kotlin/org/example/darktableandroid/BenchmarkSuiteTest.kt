@@ -33,6 +33,25 @@ internal fun testMeasurement(input: BenchmarkInput, enabled: Boolean, index: Int
 }
 
 class BenchmarkSuiteTest {
+    @Test fun exportStagesPreserveNanosecondsAndRejectIncompleteMeasurements() {
+        val sample = ExportMeasurement { _, _, _, _ -> error("unused") }
+        sample.nativeNs = 6_200_000_000L
+        sample.publishNs = 165_000_000L
+        sample.stages = longArrayOf(4_500_000_000L, 37_000_000, 980_000_000, 92_000_000, 1, 4)
+        val stages = sample.report(30_000_000)
+        assertEquals(sample.nativeNs, stages.getLong("nativeNs"))
+        assertEquals(sample.publishNs, stages.getLong("publishNs"))
+        assertEquals(4_500_000_000L, stages.getLong("pipelineNs"))
+        assertEquals(37_000_000L, stages.getLong("packNs"))
+        assertEquals(980_000_000L, stages.getLong("pngEncodeNs"))
+        assertEquals(92_000_000L, stages.getLong("tempWriteNs"))
+        assertEquals(30_000_000L, stages.getLong("outputBytes"))
+        assertTrue(stages.getBoolean("packedInPlace"))
+        assertEquals(4, stages.getInt("pngWorkers"))
+        sample.stages = LongArray(6)
+        assertThrows(IllegalStateException::class.java) { sample.report(1) }
+    }
+
     @get:Rule val folder = TemporaryFolder()
     private val normal = BenchmarkReading(300, 0, false)
 

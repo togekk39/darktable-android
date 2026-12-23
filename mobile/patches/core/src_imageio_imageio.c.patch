@@ -1,14 +1,16 @@
 --- a/src/imageio/imageio.c
 +++ b/src/imageio/imageio.c
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,9 @@
  #include "imageio/imageio_rawspeed.h"
  #include "imageio/imageio_rgbe.h"
  #include "imageio/imageio_tiff.h"
 +#include "mobile/adapters/imageio/context.inc"
++#include "imageio/export_timing.h"
++#include "imageio/xtrans_export.h"
  
  #ifdef HAVE_LIBAVIF
  #include "imageio/imageio_avif.h"
-@@ -531,12 +532,12 @@
+@@ -531,12 +534,12 @@
  // need to open and examine dng images to find out the type of
  // content.
  static const gchar *_supported_raw[]
@@ -23,7 +25,7 @@
          "jng", "jp2", "jpc", "jpeg", "jpg", "miff", "mng", "pbm", "pfm",  "pgm",
          "png", "pnm", "ppm", "pxn",  "qoi", "qtk",  "rdc", "tif", "tiff", "webp",
          NULL };
-@@ -1061,7 +1062,7 @@
+@@ -1061,7 +1064,7 @@
    return fmin(scalex, scaley);
  }
  
@@ -32,7 +34,7 @@
                                        const char *filename,
                                        dt_imageio_module_format_t *format,
                                        dt_imageio_module_data_t *format_params,
-@@ -1083,7 +1084,9 @@
+@@ -1083,7 +1086,9 @@
                                        int num,
                                        const int total,
                                        dt_export_metadata_t *metadata,
@@ -43,7 +45,21 @@
  {
    dt_develop_t dev;
    dt_dev_init(&dev, FALSE);
-@@ -1137,6 +1140,18 @@
+@@ -1127,9 +1132,12 @@
+   dt_times_t start;
+   dt_get_perf_times(&start);
+   dt_dev_pixelpipe_t pipe;
++  // start the two mobile X-Trans cache lines empty and grow each on demand
++  const gboolean compact = cancel && !thumbnail_export && img->buf_dsc.filters == 9u;
+   gboolean res = thumbnail_export
+     ? dt_dev_pixelpipe_init_thumbnail(&pipe, wd, ht)
+-    : dt_dev_pixelpipe_init_export(&pipe, wd, ht, format->levels(format_params), layers);
++    : dt_dev_pixelpipe_init_export(&pipe, compact ? 0 : wd, compact ? 0 : ht,
++                                   format->levels(format_params), layers);
+   if(!res)
+   {
+     dt_control_log(
+@@ -1137,6 +1145,19 @@
          " for export or buy more memory."),
        thumbnail_export ? C_("noun", "thumbnail export") : C_("noun", "export"));
      goto error;
@@ -54,6 +70,7 @@
 +    g_mutex_lock(&cancel->mutex);
 +    cancel->pipe = &pipe;
 +    pipe.toneequal_sample = cancel->toneequal_sample;
++    pipe.mobile_xtrans_export = compact && !preview_pixels && !pipe.toneequal_sample;
 +    if(preview_pixels && !pipe.toneequal_sample)
 +      pipe.xtrans_preview = &cancel->xtrans_preview;
 +    if(cancel->cancelled)
@@ -62,7 +79,7 @@
    }
  
    const int final_history_end = history_end == -1 ? dev.history_end : history_end;
-@@ -1237,6 +1252,13 @@
+@@ -1237,6 +1258,13 @@
                               buf.width, buf.height, buf.iscale);
    dt_dev_pixelpipe_create_nodes(&pipe, &dev);
    dt_dev_pixelpipe_synch_all(&pipe, &dev);
@@ -76,7 +93,17 @@
  
    if(darktable.unmuted & DT_DEBUG_IMAGEIO)
    {
-@@ -1338,6 +1360,12 @@
+@@ -1274,6 +1302,9 @@
+                                   &pipe.processed_width,
+                                   &pipe.processed_height);
+ 
++  if(compact && preview_pixels && !pipe.toneequal_sample)
++    dt_mobile_xtrans_crop_input(&pipe, &cancel->crop_width, &cancel->crop_height);
++
+   dt_show_times(&start, "[export] creating pixelpipe");
+ 
+   // find output color profile for this image:
+@@ -1338,6 +1369,12 @@
  
    const int processed_width = floor(scale * pipe.processed_width);
    const int processed_height = floor(scale * pipe.processed_height);
@@ -89,10 +116,27 @@
    if(scale == max_possible_scale && !thumbnail_export)
      dt_control_log(_("export reduced to %dx%d because of memory restrictions"),
              processed_width, processed_height);
-@@ -1414,7 +1442,9 @@
-   if(bpp == 8)
+@@ -1357,6 +1394,8 @@
+   const int bpp = format->bpp(format_params);
+ 
+   dt_get_perf_times(&start);
++  dt_mobile_export_timing_t *timing = cancel && !preview_pixels ? dt_mobile_current_export_timing() : NULL;
++  const gint64 pipeline_start = timing ? g_get_monotonic_time() : 0;
+   const gboolean hq_process = high_quality_processing || scale > 1.0f;
+   if(hq_process)
    {
-+    if(cancel) dt_dev_pixelpipe_cache_checkmem(&pipe, TRUE);
+@@ -1411,11 +1450,17 @@
+ 
+   // downconversion to low-precision formats:
+   uint8_t *buf8 = NULL;
+-  if(bpp == 8)
++  const gint64 pack_start = timing ? g_get_monotonic_time() : 0;
++  if(bpp == 8 && cancel) dt_dev_pixelpipe_cache_checkmem(&pipe, TRUE);
++  const gboolean packed = bpp == 8 && pipe.mobile_xtrans_export && !display_byteorder
++    && !export_masks && !strcmp(format->mime(format_params), "image/png")
++    && dt_mobile_xtrans_pack(&pipe, (size_t)processed_width * processed_height);
++  if(bpp == 8 && !packed)
+   {
      // into a buffer of its own: in place, a pixel's bytes land on the floats
      // of an earlier pixel, which another thread may not have read yet
 -    buf8 = dt_alloc_align_uint8((size_t)4 * processed_width * processed_height);
@@ -100,7 +144,24 @@
 +    buf8 = preview_pixels ? malloc(bytes) : dt_alloc_align_uint8(bytes);
      if(!buf8)
      {
-@@ -1477,3 +1507,10 @@
+       dt_print(DT_DEBUG_ALWAYS,
+@@ -1448,6 +1493,12 @@
+   }
+   // else output float, no further harm done to the pixels :)
+ 
++  if(timing)
++  {
++    timing->pipeline_us = pack_start - pipeline_start;
++    timing->pack_us = g_get_monotonic_time() - pack_start;
++    timing->packed = packed;
++  }
+   format_params->width = processed_width;
+   format_params->height = processed_height;
+ 
+@@ -1474,7 +1525,14 @@
+     md_flags_set = metadata ? (metadata->flags & meta_all) == meta_all : FALSE;
+   }
+ 
 -  if(!ignore_exif && md_flags_set)
 +  if(preview_pixels)
 +  {
@@ -112,7 +173,8 @@
 +  else if(!ignore_exif && md_flags_set)
    {
      uint8_t *exif_profile = NULL; // Exif data should be 65536 bytes
-@@ -1515,6 +1552,12 @@
+                                   // max, but if original size is
+@@ -1515,6 +1573,12 @@
      // no need to cancel the export if this fail
    }
  
@@ -125,7 +187,7 @@
    dt_dev_pixelpipe_cleanup(&pipe);
    dt_dev_cleanup(&dev);
    dt_mipmap_cache_release(&buf);
-@@ -1553,6 +1596,12 @@
+@@ -1553,6 +1617,12 @@
    return FALSE; // success
  
  error:
@@ -138,7 +200,7 @@
    dt_dev_pixelpipe_cleanup(&pipe);
  error_early:
    dt_dev_cleanup(&dev);
-@@ -1563,6 +1612,8 @@
+@@ -1563,6 +1633,8 @@
    return TRUE;
  }
  
@@ -147,7 +209,7 @@
  
  // fallback read method in case file could not be opened yet.
  // use GraphicsMagick (if supported) to read exotic LDRs
-@@ -1812,6 +1863,8 @@
+@@ -1812,6 +1884,8 @@
    *max_fall = npixels ? (float)(sum / (double)npixels) : 0.0f;
  }
  

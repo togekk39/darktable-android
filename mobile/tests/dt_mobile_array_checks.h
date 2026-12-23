@@ -48,6 +48,11 @@ static int mobile_array_checks(dt_mobile_session *session)
     dt_mobile_free_buffer(changed); changed = NULL;
     ARRAY_OK(dt_mobile_modules(session, &changed));
     ARRAY_CHECK(!strcmp(changed, baseline));
+    ARRAY_OK(dt_mobile_redo(session));
+    dt_mobile_free_buffer(changed); changed = NULL;
+    ARRAY_OK(dt_mobile_modules(session, &changed));
+    ARRAY_CHECK(parameter_equals(changed, edits[index].module, edits[index].path, (double)edits[index].value));
+    ARRAY_OK(dt_mobile_undo(session));
     dt_mobile_free_buffer(changed); changed = NULL;
     dt_mobile_free_buffer(baseline); baseline = NULL;
   }

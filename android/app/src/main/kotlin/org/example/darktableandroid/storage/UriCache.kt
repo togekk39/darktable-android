@@ -10,6 +10,9 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
+// amortize provider I/O on large RAW files and full-size exports
+internal const val IMAGE_COPY_BUFFER_SIZE = 64 * 1024
+
 class UriCache(private val context: Context, private val maxBytes: Long = 512L * 1024 * 1024) {
     data class CachedSource(val file: File, val sha256: String, val displayName: String?)
 
@@ -38,7 +41,7 @@ class UriCache(private val context: Context, private val maxBytes: Long = 512L *
             context.contentResolver.openInputStream(uri).use { input ->
                 requireNotNull(input) { "Provider returned no input stream" }
                 temporary.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    val buffer = ByteArray(IMAGE_COPY_BUFFER_SIZE)
                     var total = 0L
                     while (true) {
                         check(!isCancelled()) { "Copy cancelled" }

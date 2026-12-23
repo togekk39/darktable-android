@@ -81,7 +81,7 @@ internal class BenchmarkViewModel(
     private val app: Application,
     private val editor: EditorViewModel,
 ) : ViewModel() {
-    val benchmark = EditorBenchmark(app, editor)
+    val benchmark = EditorBenchmark(app, editor, profileExport = true)
     val state = MutableStateFlow(BenchmarkState(saving = true))
     private val store = BenchmarkStore(File(app.noBackupFilesDir, "b1-latest.json"))
     private var run: Job? = null

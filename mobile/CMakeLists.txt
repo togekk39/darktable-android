@@ -29,6 +29,17 @@ if(DT_MOBILE_WITH_DARKTABLE_ENGINE)
   if(NOT TARGET lib_darktable)
     message(FATAL_ERROR "DT_MOBILE_WITH_DARKTABLE_ENGINE requires configuration through mobile/tools/configure-engine.py")
   endif()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  get_target_property(_dt_engine_bin lib_darktable BINARY_DIR)
+  set(_dt_wb_header "${_dt_engine_bin}/mobile_wb_presets.h")
+  set(_dt_wb_generator "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-wb-presets.py")
+  set(_dt_wb_json "${CMAKE_SOURCE_DIR}/data/wb_presets.json")
+  add_custom_command(OUTPUT "${_dt_wb_header}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${_dt_wb_generator}" "${_dt_wb_json}" "${_dt_wb_header}"
+    DEPENDS "${_dt_wb_generator}" "${_dt_wb_json}" VERBATIM)
+  add_custom_target(dt_mobile_wb_catalog DEPENDS "${_dt_wb_header}")
+  add_dependencies(lib_darktable dt_mobile_wb_catalog)
+
   target_sources(dt_mobile_core PRIVATE core/darktable_mobile_engine.c core/dt_mobile_export.c)
   # The adapter uses the same internal headers as the desktop library. Their
   # compile context includes GTK/GLib, generated config.h and feature macros;
@@ -103,6 +114,8 @@ if(ANDROID)
   install(TARGETS dt_mobile LIBRARY DESTINATION "${_dt_mobile_install_libdir}/darktable"
     COMPONENT DTApplication)
   if(DT_MOBILE_WITH_DARKTABLE_ENGINE)
+    target_compile_definitions(dt_mobile PRIVATE DT_MOBILE_HAS_DARKTABLE_ENGINE=1)
+    target_include_directories(dt_mobile PRIVATE adapters/include)
     # A staging consumer must verify every dynamically loaded plugin from this
     # configuration, not merely the core's DT_NEEDED link dependencies.
     set(_dt_mobile_library_manifest "")

@@ -435,6 +435,25 @@ uses -1 when unavailable. A safety stop includes a `stopReading`.
 After unexpected process loss on API 30+, `exitReason` may give the
 matching Android exit category. The report excludes traces and logs.
 
+On-device diagnostic trials include `exportStages`. All durations are
+wall times in nanoseconds. `nativeNs` covers the native export call,
+including setup, metadata and cleanup. The following intervals are
+parts of that call and must not be added to it again.
+
+- `pipelineNs` measures pixel processing.
+- `packNs` includes cache trimming and conversion to 8-bit pixels.
+- `pngEncodeNs` covers the PNG writer, including headers, filtering,
+  compression and checksums, excluding time in `fwrite` and `fclose`.
+- `tempWriteNs` covers those buffered writes and close operations on the
+  temporary file. This does not measure durable storage latency.
+
+`publishNs` separately measures copying the completed file through the
+document provider, including opening and closing the streams. `exportNs`
+still covers the whole operation through the next draw. `outputBytes`
+records the final file size. `packedInPlace` identifies reuse of the
+finished float buffer and `pngWorkers` gives the configured PNG worker
+count. Controls and the external runner keep their original metrics.
+
 Compare reports from this mode using the same physical phone and conditions.
 Sessions reopen within the same app process. Cold and warm activity starts,
 system crash and ANR logs, and independent package verification require an
