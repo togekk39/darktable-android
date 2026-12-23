@@ -1,14 +1,22 @@
 --- a/src/imageio/format/png.c
 +++ b/src/imageio/format/png.c
-@@ -28,4 +28,7 @@
+@@ -28,4 +28,8 @@
  #include "common/darktable.h"
  #include "control/conf.h"
 +#include "develop/pixelpipe.h"
 +#include "imageio/png_filter.h"
 +#include "mobile/adapters/imageio/png_bands.inc"
++#include "mobile/adapters/imageio/png_timing.inc"
  #include "imageio/imageio_common.h"
  #include "imageio/imageio_module.h"
-@@ -219,6 +222,18 @@
+@@ -198,4 +202,6 @@
+   const int width = p->global.width;
+   const int height = p->global.height;
++  dt_mobile_export_timing_t *timing = dt_mobile_current_export_timing();
++  const gint64 start = timing ? g_get_monotonic_time() : 0;
+   FILE *f = g_fopen(filename, "wb");
+   if(!f) return 1;
+@@ -219,6 +225,18 @@
    }
  
 +  // at the default compression level, predict neighboring photo samples
@@ -27,7 +35,18 @@
 +    _mobile_png_bands_free(bands, workers);
      fclose(f);
      png_destroy_write_struct(&png_ptr, &info_ptr);
-@@ -230,5 +245,7 @@
+@@ -226,9 +244,17 @@
+   }
+ 
+-  png_init_io(png_ptr, f);
++  if(timing)
++  {
++    timing->png_workers = bands ? workers : 1;
++    png_set_write_fn(png_ptr, f, _mobile_png_timed_write, NULL);
++  }
++  else
++    png_init_io(png_ptr, f);
+ 
    png_set_compression_level(png_ptr, p->compression);
    png_set_compression_mem_level(png_ptr, 8);
 -  png_set_compression_strategy(png_ptr, Z_DEFAULT_STRATEGY);
@@ -36,7 +55,7 @@
 +                                               : fast_photo ? Z_RLE : Z_DEFAULT_STRATEGY);
    png_set_compression_window_bits(png_ptr, 15);
    png_set_compression_method(png_ptr, 8);
-@@ -377,4 +394,12 @@
+@@ -377,4 +403,12 @@
  #endif
  
 +  if(bands)
@@ -44,8 +63,16 @@
 +    _mobile_png_write(png_ptr, bands, workers, ivoid, width, height);
 +    _mobile_png_bands_free(bands, workers);
 +    png_destroy_write_struct(&png_ptr, &info_ptr);
-+    return fclose(f) != 0;
++    return _mobile_png_close(f, timing, start);
 +  }
 +
    /*
     * Get rid of filler (OR ALPHA) bytes, pack XRGB/RGBX/ARGB/RGBA into
+@@ -410,6 +444,5 @@
+   png_write_end(png_ptr, info_ptr);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+-  fclose(f);
+-  return 0;
++  return _mobile_png_close(f, timing, start);
+ }
+ 

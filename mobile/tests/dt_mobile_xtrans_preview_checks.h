@@ -3,6 +3,7 @@
 
 #include "common/interpolation.h"
 #include "imageio/png_filter.h"
+#include "imageio/xtrans_export.h"
 #include "imageio/xtrans_preview.h"
 #include <limits.h>
 #include <png.h>
@@ -144,6 +145,73 @@ failed:
   return 0;
 }
 
+static int mobile_export_pack_checks(void)
+{
+  const size_t counts[] = { 1, 1023, 1024, 1025, 4096, 16385, 69713 };
+  const size_t capacity = counts[G_N_ELEMENTS(counts) - 1];
+  dt_dev_pixelpipe_t *pipe = g_new0(dt_dev_pixelpipe_t, 1);
+  uint8_t *reference = g_malloc(4 * capacity);
+  CHECK(dt_dev_pixelpipe_cache_init(pipe, DT_PIPECACHE_MIN, 4 * sizeof(float) * capacity, 0));
+  pipe->dsc.channels = 4;
+  pipe->dsc.datatype = TYPE_FLOAT;
+  float *source = pipe->backbuf = pipe->cache.data[0];
+  CHECK(!dt_mobile_xtrans_pack(pipe, capacity));
+  pipe->mobile_xtrans_export = TRUE;
+  CHECK(!dt_mobile_xtrans_pack(pipe, capacity + 1));
+  pipe->input = source;
+  CHECK(!dt_mobile_xtrans_pack(pipe, capacity));
+  pipe->input = NULL;
+  pipe->cache.calls = 1;
+  CHECK(!dt_mobile_xtrans_pack(pipe, capacity));
+  pipe->cache.calls = 0;
+  for(size_t k = 0; k < G_N_ELEMENTS(counts); k++)
+  {
+    const size_t count = counts[k];
+    for(size_t i = 0; i < 4 * count; i++)
+      source[i] = (float)((int)(i % 1301) - 128) / 1024.0f;
+    dt_display_to_8bit_pixels(source, reference, count, FALSE);
+    CHECK(dt_mobile_xtrans_pack(pipe, count));
+    CHECK(!memcmp(source, reference, 4 * count));
+  }
+  dt_dev_pixelpipe_cache_cleanup(pipe);
+  g_free(reference);
+  g_free(pipe);
+  return 1;
+failed:
+  dt_dev_pixelpipe_cache_cleanup(pipe);
+  g_free(reference);
+  g_free(pipe);
+  return 0;
+}
+
+static int mobile_crop_input_checks(void)
+{
+  dt_dev_pixelpipe_t *pipe = g_new0(dt_dev_pixelpipe_t, 1);
+  dt_iop_module_t module = { .op = "crop" };
+  dt_dev_pixelpipe_iop_t piece = { .module = &module, .buf_in = { 0, 0, 4160, 6240, 1.0f } };
+  pipe->iscale = 1.0f;
+  pipe->iwidth = pipe->image.width = 6240;
+  pipe->iheight = pipe->image.height = 4160;
+  pipe->nodes = g_list_append(NULL, &piece);
+  int width = 0, height = 0;
+  dt_mobile_xtrans_crop_input(pipe, &width, &height);
+  CHECK(width == 4160 && height == 6240);
+  pipe->iscale = 2.0f;
+  dt_mobile_xtrans_crop_input(pipe, &width, &height);
+  CHECK(!width && !height);
+  pipe->iscale = 1.0f;
+  pipe->nodes = g_list_append(pipe->nodes, &piece);
+  dt_mobile_xtrans_crop_input(pipe, &width, &height);
+  CHECK(!width && !height);
+  g_list_free(pipe->nodes);
+  g_free(pipe);
+  return 1;
+failed:
+  g_list_free(pipe->nodes);
+  g_free(pipe);
+  return 0;
+}
+
 static int mobile_xtrans_preview_checks(void)
 {
   dt_mobile_xtrans_cache_t cache = { .pixels = NULL };
@@ -151,6 +219,8 @@ static int mobile_xtrans_preview_checks(void)
   CHECK(mobile_png_filter_checks());
   CHECK(mobile_png_band_checks());
   CHECK(mobile_export_buffer_checks());
+  CHECK(mobile_export_pack_checks());
+  CHECK(mobile_crop_input_checks());
   dt_mobile_xtrans_key_t key = {
     .input = { 0, 0, 17, 19, 1.0f },
     .output = { 0, 0, 8, 9, 0.5f },

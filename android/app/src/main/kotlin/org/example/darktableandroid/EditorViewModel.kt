@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import java.io.File
@@ -68,6 +69,13 @@ sealed interface EditorState {
 }
 
 data class RuntimeAvailability(val checking: Boolean = true, val available: Boolean = false, val message: String? = null)
+
+// owned by one diagnostic request, read after the completed export is drawn
+internal class ExportMeasurement(val exportImage: (Long, String, String, Int) -> LongArray) {
+    lateinit var stages: LongArray
+    var nativeNs = 0L
+    var publishNs = 0L
+}
 
 internal fun initializeEditorRuntime(context: Context, capabilities: () -> Int = { NativeCore.capabilities() }): RuntimeAvailability {
     val initialization = runCatching {
@@ -483,12 +491,17 @@ class EditorViewModel internal constructor(application: Application, internal va
     fun export(target: Uri, format: ExportFormat, quality: Int, expectedSessionId: Long, expectedSource: Uri) =
         export(target, format, quality, null, false, expectedSessionId, expectedSource)
 
+    internal fun export(target: Uri, format: ExportFormat, quality: Int, expectedSessionId: Long,
+                        expectedSource: Uri, measurement: ExportMeasurement) =
+        export(target, format, quality, null, false, expectedSessionId, expectedSource, measurement)
+
     /** Decode now so a caller cannot mutate settings while the export job is queued. */
     fun export(target: Uri, format: ExportFormat, settings: IntArray, expectedSessionId: Long, expectedSource: Uri) =
         export(target, format, 95, ExportSettings.fromNativeArray(settings), true, expectedSessionId, expectedSource)
 
     private fun export(target: Uri, format: ExportFormat, quality: Int, settings: ExportSettings?,
-                       extended: Boolean, expectedSessionId: Long, expectedSource: Uri) {
+                       extended: Boolean, expectedSessionId: Long, expectedSource: Uri,
+                       measurement: ExportMeasurement? = null) {
         val current = mutableState.value as? EditorState.Ready
         val currentSession = session
         if(target == expectedSource || target == current?.source) {
@@ -521,12 +534,17 @@ class EditorViewModel internal constructor(application: Application, internal va
                     }
                     val extension = installed.extension.filter(Char::isLetterOrDigit).take(12).ifEmpty { "export" }
                     temporary = File.createTempFile("darktable-export-", ".$extension", getApplication<Application>().cacheDir)
+                    val start = if(measurement != null) SystemClock.elapsedRealtimeNanos() else 0L
                     if(extended) NativeCore.exportWithSettings(currentSession.handle(), temporary!!.absolutePath,
                         installed.id, checkNotNull(settings).toNativeArray())
+                    else if(measurement != null) measurement.stages = measurement.exportImage(
+                        currentSession.handle(), temporary!!.absolutePath, installed.id, quality.coerceIn(0, 100))
                     else NativeCore.exportImage(currentSession.handle(), temporary!!.absolutePath,
                         installed.id, quality.coerceIn(0, 100))
+                    if(measurement != null) measurement.nativeNs = SystemClock.elapsedRealtimeNanos() - start
                     ensureActive()
                     check(temporary!!.length() > 0L) { "The export encoder produced an empty file" }
+                    val publishStart = if(measurement != null) SystemClock.elapsedRealtimeNanos() else 0L
                     getApplication<Application>().contentResolver.openOutputStream(target, "wt").use { output ->
                         checkNotNull(output) { "The document provider returned no output stream" }
                         temporary!!.inputStream().buffered().use { input ->
@@ -539,6 +557,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                             }
                         }
                     }
+                    if(measurement != null) measurement.publishNs = SystemClock.elapsedRealtimeNanos() - publishStart
                     ensureActive()
                     committed = true
                 }

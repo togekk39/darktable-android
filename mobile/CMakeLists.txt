@@ -114,6 +114,8 @@ if(ANDROID)
   install(TARGETS dt_mobile LIBRARY DESTINATION "${_dt_mobile_install_libdir}/darktable"
     COMPONENT DTApplication)
   if(DT_MOBILE_WITH_DARKTABLE_ENGINE)
+    target_compile_definitions(dt_mobile PRIVATE DT_MOBILE_HAS_DARKTABLE_ENGINE=1)
+    target_include_directories(dt_mobile PRIVATE adapters/include)
     # A staging consumer must verify every dynamically loaded plugin from this
     # configuration, not merely the core's DT_NEEDED link dependencies.
     set(_dt_mobile_library_manifest "")

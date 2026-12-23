@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "dt_mobile.h"
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+#include "imageio/export_timing.h"
+#endif
 static void throw_io(JNIEnv *env, const char *message)
 {
   jclass type = (*env)->FindClass(env, "java/io/IOException");
@@ -451,6 +454,25 @@ JNIEXPORT void JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_e
   (*env)->ReleaseStringUTFChars(env, path, output);
   throw_status(env, session, status);
 }
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+JNIEXPORT jlongArray JNICALL Java_org_example_darktableandroid_BenchmarkExport_exportImage(
+    JNIEnv *env, jobject self, jlong handle, jstring path, jstring format, jint quality)
+{
+  dt_mobile_export_timing_t record = { 0 };
+  dt_mobile_export_timing_t *previous = dt_mobile_set_export_timing(&record);
+  Java_org_example_darktableandroid_nativecore_NativeCore_exportImage(env, self, handle, path, format, quality);
+  dt_mobile_set_export_timing(previous);
+  if((*env)->ExceptionCheck(env)) return NULL;
+  const jlong values[] = { record.pipeline_us * 1000, record.pack_us * 1000,
+                           record.png_us * 1000, record.write_us * 1000,
+                           record.packed, record.png_workers };
+  const jsize count = sizeof(values) / sizeof(values[0]);
+  jlongArray result = (*env)->NewLongArray(env, count);
+  if(result) (*env)->SetLongArrayRegion(env, result, 0, count, values);
+  return result;
+}
+#endif
+
 JNIEXPORT void JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_exportWithSettings(JNIEnv *env, jobject self,
     jlong handle, jstring path, jstring format, jintArray values)
 {

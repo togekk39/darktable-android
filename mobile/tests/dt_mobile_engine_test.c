@@ -7,6 +7,7 @@
 #include "dt_mobile_rgb_curve_options_checks.h"
 #include "dt_mobile_whitebalance_checks.h"
 #include "develop/imageop.h"
+#include "imageio/export_timing.h"
 #include <dirent.h>
 #include <limits.h>
 #include <math.h>
@@ -615,7 +616,14 @@ int main(int argc, char **argv)
   CHECK(after && before && width == edited_width && height == edited_height);
   CHECK(memcmp(before, after, (size_t)width * height * 4));
 
-  ENGINE_OK(dt_mobile_export(session, argv[2], "png", 90));
+  dt_mobile_export_timing_t timing = { 0 };
+  CHECK(!dt_mobile_set_export_timing(&timing));
+  dt_mobile_status measured = dt_mobile_export(session, argv[2], "png", 90);
+  CHECK(dt_mobile_set_export_timing(NULL) == &timing);
+  ENGINE_OK(measured);
+  CHECK(!dt_mobile_current_export_timing());
+  CHECK(timing.pipeline_us > 0 && timing.pack_us >= 0 && timing.png_us > 0 && timing.write_us >= 0);
+  CHECK(!timing.packed && timing.png_workers == 1);
   CHECK(png_dimensions(argv[2], &output_width, &output_height));
   CHECK(output_width == source_width && output_height == source_height);
   CHECK(output_width > (uint32_t)width && output_height > (uint32_t)height);

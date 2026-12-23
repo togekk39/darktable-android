@@ -17,6 +17,7 @@
 #include "dt_mobile_export.h"
 #include "imageio/imageio_module.h"
 #include "imageio/imageio_common.h"
+#include "mobile/adapters/imageio/context.inc"
 #include "gui/draw.h"
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -1114,12 +1115,9 @@ static gboolean crop_layout(dt_iop_module_t *module, mobile_crop_layout *layout)
   return TRUE;
 }
 
-/* Use the original dimensions-only pixelpipe, as dt_image_get_final_size does.
- * The editor's private develop deliberately has no persistent pipeline and the
- * processed preview can already be cropped/rotated. Neither is a substitute for
- * the actual input ROI of a particular crop instance. Cache exact geometry
- * parameters so ordinary metadata reads do not repeatedly create a pipeline. */
-static void update_crop_input_sizes(dt_mobile_engine *engine)
+// the displayed bitmap can already be cropped and scaled, so only use
+// dimensions from an actual full-resolution crop input ROI
+static void update_crop_input_sizes(dt_mobile_engine *engine, const dt_imageio_preview_cancel_t *preview)
 {
   GByteArray *key = g_byte_array_new();
   const int dimensions[] = { engine->develop.image_storage.width, engine->develop.image_storage.height };
@@ -1152,6 +1150,15 @@ static void update_crop_input_sizes(dt_mobile_engine *engine)
     engine->crop_input_sizes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   else g_hash_table_remove_all(engine->crop_input_sizes);
   if(!has_crop || dimensions[0] <= 0 || dimensions[1] <= 0) return;
+
+  if(preview && preview->crop_width > 0 && preview->crop_height > 0)
+  {
+    int *size = g_new(int, 2);
+    size[0] = preview->crop_width;
+    size[1] = preview->crop_height;
+    g_hash_table_insert(engine->crop_input_sizes, g_strdup("crop"), size);
+    return;
+  }
 
   dt_develop_t develop;
   dt_dev_init(&develop, FALSE);
@@ -1446,7 +1453,7 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
   *json = NULL;
   dt_mobile_status status = begin_operation(engine, error, error_size);
   if(status != DT_MOBILE_OK) return status;
-  update_crop_input_sizes(engine);
+  update_crop_input_sizes(engine, NULL);
   GString *description = g_string_new("[");
   gboolean first = TRUE;
   for(GList *item = engine->develop.iop; item; item = g_list_next(item))
@@ -2422,6 +2429,7 @@ dt_mobile_status dt_mobile_engine_render(dt_mobile_engine *engine, int mw, int m
   }
   uint32_t w = 0, h = 0;
   pthread_mutex_lock(&engine_work_lock);
+  engine->preview_cancel->crop_width = engine->preview_cancel->crop_height = 0;
   if(dt_imageio_preview_to_memory(engine->image_id, (size_t)mw, (size_t)mh, pixels, &w, &h,
                                   engine->preview_cancel))
   {
@@ -2431,6 +2439,8 @@ dt_mobile_status dt_mobile_engine_render(dt_mobile_engine *engine, int mw, int m
       return engine_fail(error, error_size, DT_MOBILE_ERROR_CANCELLED, "operation cancelled");
     return engine_fail(error, error_size, DT_MOBILE_ERROR_PROCESSING, "darktable preview pixelpipe failed");
   }
+  if(!engine->crop_geometry_key && engine->preview_cancel->crop_width > 0)
+    update_crop_input_sizes(engine, engine->preview_cancel);
   pthread_mutex_unlock(&engine_work_lock);
   if(atomic_load(&engine->cancelled)) { free(*pixels); *pixels = NULL; pthread_mutex_unlock(&engine->operation_lock); return engine_fail(error, error_size, DT_MOBILE_ERROR_CANCELLED, "operation cancelled"); }
   *width = (int)w; *height = (int)h;

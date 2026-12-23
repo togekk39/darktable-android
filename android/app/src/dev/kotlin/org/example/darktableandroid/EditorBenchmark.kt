@@ -23,9 +23,23 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
+internal object BenchmarkExport {
+    external fun exportImage(handle: Long, path: String, format: String, quality: Int): LongArray
+}
+
+internal fun ExportMeasurement.report(bytes: Long): JSONObject {
+    check(stages.size == 6 && stages.all { it >= 0 } && stages[4] <= 1 && stages[5] > 0)
+    return JSONObject().put("nativeNs", nativeNs).put("pipelineNs", stages[0])
+        .put("packNs", stages[1]).put("pngEncodeNs", stages[2]).put("tempWriteNs", stages[3])
+        .put("packedInPlace", stages[4] == 1L).put("pngWorkers", stages[5])
+        .put("publishNs", publishNs).put("outputBytes", bytes)
+}
+
 internal class EditorBenchmark(
     private val context: Context,
     private val editor: EditorViewModel,
+    // the external instrumentation runner requires its original metric set
+    private val profileExport: Boolean = false,
 ) {
     private lateinit var metrics: JSONObject
     private var onDraw: ((EditorState) -> Unit)? = null
@@ -88,8 +102,14 @@ internal class EditorBenchmark(
         val redo = measure("redo", step) { redo() }
         check(redo.history?.position == 1 && digest(redo.preview) == changed)
         val png = redo.exportFormats.single { it.id == "png" }
-        val exported = measure("export", step) { export(target, png, 95, redo.sessionId, source) }
+        val measurement = if(profileExport && report.getBoolean("diagnostics"))
+            ExportMeasurement(BenchmarkExport::exportImage) else null
+        val exported = measure("export", step) {
+            if(measurement == null) export(target, png, 95, redo.sessionId, source)
+            else export(target, png, 95, redo.sessionId, source, measurement)
+        }
         check(exported.notice == context.getString(R.string.export_complete) && output.length() > 0)
+        if(measurement != null) metrics.put("exportStages", measurement.report(output.length()))
     }
 
     // stop at the draw containing the new state, excluding the pixel checks
