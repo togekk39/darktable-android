@@ -17,6 +17,21 @@
 #include <string.h>
 #include <unistd.h>
 
+typedef struct module_measurements
+{
+  int count, output, invalid;
+  int64_t total_us;
+} module_measurements;
+
+static void measure_module(void *context, const char *op, int instance, int64_t elapsed_us, int reused)
+{
+  module_measurements *sample = context;
+  sample->count++;
+  sample->output += !strcmp(op, "colorout");
+  sample->invalid += !*op || instance < 0 || elapsed_us < 0 || reused;
+  sample->total_us += elapsed_us;
+}
+
 static void selection_changed(GObject *object, gpointer user_data)
 {
   (void)object;
@@ -436,8 +451,16 @@ int main(int argc, char **argv)
    * the in-memory database when the last document closes. */
   CHECK(sqlite3_next_stmt(dt_database_get(darktable.db), NULL) == NULL);
   // compare the very first downsample before any edits or other renders
-  ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &before, &width, &height));
+  module_measurements preview_modules = { 0 };
+  dt_mobile_export_timing_t preview_trace = { .module = measure_module, .context = &preview_modules };
+  CHECK(!dt_mobile_set_export_timing(&preview_trace));
+  dt_mobile_status preview_status = dt_mobile_render_preview(session, 96, 96, &before, &width, &height);
+  CHECK(dt_mobile_set_export_timing(NULL) == &preview_trace);
+  ENGINE_OK(preview_status);
+  CHECK(!preview_modules.invalid && preview_modules.count > 1 && preview_modules.output == 1);
+  const int measured_count = preview_modules.count;
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &after, &edited_width, &edited_height));
+  CHECK(preview_modules.count == measured_count);
   CHECK(before && after && width == 96 && height == 96);
   CHECK(width == edited_width && height == edited_height);
   CHECK(!memcmp(before, after, (size_t)width * height * 4));
@@ -616,7 +639,8 @@ int main(int argc, char **argv)
   CHECK(after && before && width == edited_width && height == edited_height);
   CHECK(memcmp(before, after, (size_t)width * height * 4));
 
-  dt_mobile_export_timing_t timing = { 0 };
+  module_measurements export_modules = { 0 };
+  dt_mobile_export_timing_t timing = { .module = measure_module, .context = &export_modules };
   CHECK(!dt_mobile_set_export_timing(&timing));
   dt_mobile_status measured = dt_mobile_export(session, argv[2], "png", 90);
   CHECK(dt_mobile_set_export_timing(NULL) == &timing);
@@ -624,6 +648,8 @@ int main(int argc, char **argv)
   CHECK(!dt_mobile_current_export_timing());
   CHECK(timing.pipeline_us > 0 && timing.pack_us >= 0 && timing.png_us > 0 && timing.write_us >= 0);
   CHECK(!timing.packed && timing.png_workers == 1);
+  CHECK(!export_modules.invalid && export_modules.count > 1 && export_modules.output == 1);
+  CHECK(export_modules.total_us > 0 && export_modules.total_us <= timing.pipeline_us);
   CHECK(png_dimensions(argv[2], &output_width, &output_height));
   CHECK(output_width == source_width && output_height == source_height);
   CHECK(output_width > (uint32_t)width && output_height > (uint32_t)height);

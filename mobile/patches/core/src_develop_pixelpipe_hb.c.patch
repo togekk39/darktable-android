@@ -22,11 +22,13 @@
 +      if(!*output) return TRUE;
        if(roi_in.scale == 1.0f)
        {
-@@ -2593,4 +2600,17 @@
+@@ -2593,4 +2600,21 @@
    piece->processed_roi_out = *roi_out;
  
-+  if(pipe->xtrans_preview && dt_iop_module_is(module, "demosaic")
-+     && _mobile_xtrans_reuse(pipe, piece))
++  const dt_mobile_export_timing_t *timing = dt_mobile_current_export_timing();
++  const gboolean probe = pipe->xtrans_preview && dt_iop_module_is(module, "demosaic");
++  const gint64 lookup_start = timing && probe ? g_get_monotonic_time() : 0;
++  if(probe && _mobile_xtrans_reuse(pipe, piece))
 +  {
 +    const dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
 +    const size_t bytes = dt_mobile_xtrans_bytes(roi_out);
@@ -35,12 +37,20 @@
 +    **out_format = piece->dsc_out = pipe->dsc = cache->descriptor;
 +    memcpy(*output, cache->pixels, bytes);
 +    dt_print(DT_DEBUG_PERF, "[dev_pixelpipe] reused X-Trans preview");
++    _mobile_module_elapsed(timing, module, lookup_start, TRUE);
 +    return FALSE;
 +  }
++  const gint64 lookup_us = timing && probe ? g_get_monotonic_time() - lookup_start : 0;
 +
    if(_dev_pixelpipe_process_rec(pipe, dev, &input, &cl_mem_input, &input_format, &roi_in,
                                  g_list_previous(modules),
-@@ -2640,7 +2660,23 @@
+@@ -2598,4 +2622,5 @@
+     return TRUE;
+ 
++  const gint64 module_start = timing ? g_get_monotonic_time() - lookup_us : 0;
+   /*  finally we don't recurse any longer but process modules in correct iop_order.
+ 
+@@ -2640,7 +2665,24 @@
                                  && !memcmp(&roi_in, roi_out, sizeof(struct dt_iop_roi_t));
  
 +  if(pipe->mobile_xtrans_export && !cl_mem_input)
@@ -54,6 +64,7 @@
 +      *out_format = input_format;
 +      **out_format = piece->dsc_out = pipe->dsc;
 +      pipe->cache.hash[pipe->cache.calls & 1] = hash;
++      _mobile_module_elapsed(timing, module, module_start, FALSE);
 +      return FALSE;
 +    }
 +  }
@@ -64,9 +75,10 @@
 +  if(!*output) return TRUE;
  
    dt_times_t start;
-@@ -3572,4 +3608,7 @@
+@@ -3572,4 +3614,8 @@
    // in case we get this buffer from the cache in the future, cache some stuff:
    **out_format = piece->dsc_out = pipe->dsc;
++  _mobile_module_elapsed(timing, module, module_start, FALSE);
 +  if(pipe->xtrans_preview && pipe->xtrans_preview->from_sensor
 +     && dt_iop_module_is(module, "demosaic"))
 +    pipe->xtrans_preview->descriptor = pipe->dsc;

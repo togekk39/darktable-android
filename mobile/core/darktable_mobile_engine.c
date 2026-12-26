@@ -49,6 +49,8 @@ struct dt_mobile_engine { dt_imgid_t image_id; dt_develop_t develop; atomic_bool
   GHashTable *instance_priorities;
   GBytes *crop_geometry_key;
   GHashTable *crop_input_sizes;
+  GHashTable *parameter_cache;
+  size_t parameter_bytes;
   int preview_max_width, preview_max_height;
   uint64_t tone_gesture;
   dt_iop_module_t *tone_gesture_module;
@@ -455,6 +457,12 @@ static void json_string(GString *json, const char *text)
 
 static void json_number(GString *json, double value)
 {
+  if(value == 0.0 || value == 1.0 || value == -1.0)
+  {
+    if(signbit(value)) g_string_append_c(json, '-');
+    g_string_append_c(json, value == 0.0 ? '0' : '1');
+    return;
+  }
   char number[G_ASCII_DTOSTR_BUF_SIZE];
   g_string_append(json, isfinite(value) ? g_ascii_dtostr(number, sizeof(number), value) : "null");
 }
@@ -1447,6 +1455,54 @@ static void end_operation(dt_mobile_engine *engine)
   pthread_mutex_unlock(&engine->operation_lock);
 }
 
+// keep only scalar controls derived from the exact parameter and default
+// blocks. Sensor choices, masks and controls from plugin callbacks stay live
+typedef struct mobile_parameter_entry
+{
+  size_t size, length;
+  unsigned char bytes[];
+} mobile_parameter_entry;
+
+static void append_scalar_controls(dt_mobile_engine *engine, dt_iop_module_t *module,
+                                   parameter_json *fields)
+{
+  if(!strcmp(module->op, "lens") || !module->have_introspection || !module->get_introspection()) return;
+  const size_t limit = 512 * 1024;
+  const size_t size = module->params_size;
+  const gboolean cacheable = module->params && module->default_params && size && size <= 16 * 1024
+    && strcmp(module->op, "rawprepare") && strcmp(module->op, "demosaic")
+    && strcmp(module->op, "highlights") && strcmp(module->op, "channelmixerrgb");
+  if(cacheable && !engine->parameter_cache)
+    engine->parameter_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  const mobile_parameter_entry *previous = cacheable
+    ? g_hash_table_lookup(engine->parameter_cache, module->op) : NULL;
+  if(previous && previous->size == size && !memcmp(previous->bytes, module->params, size)
+     && !memcmp(previous->bytes + size, module->default_params, size))
+  {
+    g_string_append_len(fields->json, (const char *)previous->bytes + 2 * size, previous->length);
+    fields->first = previous->length == 0;
+    return;
+  }
+
+  const size_t start = fields->json->len;
+  visit_fields(module, module->get_introspection()->field, 0, "", 0, append_parameter, fields);
+  if(!cacheable) return;
+  const size_t length = fields->json->len - start;
+  const size_t retained = engine->parameter_bytes
+    - (previous ? sizeof(*previous) + 2 * previous->size + previous->length : 0);
+  const size_t bytes = sizeof(mobile_parameter_entry) + 2 * size + length;
+  if(bytes > limit - retained) return;
+  mobile_parameter_entry *entry = g_try_malloc(bytes);
+  if(!entry) return;
+  entry->size = size;
+  entry->length = length;
+  memcpy(entry->bytes, module->params, size);
+  memcpy(entry->bytes + size, module->default_params, size);
+  memcpy(entry->bytes + 2 * size, fields->json->str + start, length);
+  g_hash_table_replace(engine->parameter_cache, g_strdup(module->op), entry);
+  engine->parameter_bytes = retained + bytes;
+}
+
 dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
                                          char *error, size_t error_size)
 {
@@ -1485,8 +1541,7 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
                            module->hide_enable_button ? "false" : "true",
                            can_create_instance(engine, module) ? "true" : "false");
     parameter_json fields = { description, TRUE };
-    if(strcmp(module->op, "lens") && module->have_introspection && module->get_introspection())
-      visit_fields(module, module->get_introspection()->field, 0, "", 0, append_parameter, &fields);
+    append_scalar_controls(engine, module, &fields);
     append_mobile_lens_parameters(module, &fields);
     append_mobile_editor_actions(module, &fields);
     append_mobile_blending_parameters(module, &fields);
@@ -2461,6 +2516,7 @@ void dt_mobile_engine_close(dt_mobile_engine *engine)
   g_clear_pointer(&engine->instance_priorities, g_hash_table_unref);
   g_clear_pointer(&engine->crop_geometry_key, g_bytes_unref);
   g_clear_pointer(&engine->crop_input_sizes, g_hash_table_unref);
+  g_clear_pointer(&engine->parameter_cache, g_hash_table_unref);
   dt_dev_cleanup(&engine->develop);
   pthread_mutex_unlock(&engine_work_lock);
   pthread_mutex_unlock(&engine->operation_lock);

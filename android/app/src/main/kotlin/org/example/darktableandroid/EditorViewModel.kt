@@ -77,6 +77,17 @@ internal class ExportMeasurement(val exportImage: (Long, String, String, Int) ->
     var publishNs = 0L
 }
 
+internal class PreviewMeasurement(val renderPreview: (Long, Int, Int, IntArray) -> ByteArray) {
+    val durations = mutableMapOf<String, Long>()
+    var rendered = false
+}
+
+private inline fun <T> PreviewMeasurement?.timed(key: String, block: () -> T): T {
+    if(this == null) return block()
+    val start = SystemClock.elapsedRealtimeNanos()
+    return block().also { durations[key] = SystemClock.elapsedRealtimeNanos() - start }
+}
+
 internal fun initializeEditorRuntime(context: Context, capabilities: () -> Int = { NativeCore.capabilities() }): RuntimeAvailability {
     val initialization = runCatching {
         check(capabilities() and 1 != 0) { context.getString(R.string.engine_unavailable) }
@@ -113,9 +124,24 @@ class EditorViewModel internal constructor(application: Application, internal va
         }
     }
 
+    // capture the measurement when dispatching a single action on the main
+    // thread. Its asynchronous work only reads the captured reference
+    private var previewMeasurement: PreviewMeasurement? = null
+
+    internal fun measurePreview(measurement: PreviewMeasurement, action: EditorViewModel.() -> Unit) {
+        check(previewMeasurement == null)
+        previewMeasurement = measurement
+        try {
+            action()
+        } finally {
+            previewMeasurement = null
+        }
+    }
+
     fun open(uri: Uri) {
         if(mutableRuntime.value.checking) { pendingSource = uri; return }
         if(!mutableRuntime.value.available) return
+        val trace = previewMeasurement
         toneTargets.clear()
         val request = generation.incrementAndGet()
         val previousWork = work
@@ -130,15 +156,19 @@ class EditorViewModel internal constructor(application: Application, internal va
             try {
                 releaseAfter(previousWork, previousSession)
                 ensureActive()
-                val cached = withContext(Dispatchers.IO) {
-                    UriCache(getApplication()).copyInto(uri, sourceCache) { request != generation.get() }
+                val cached = trace.timed("copyNs") {
+                    withContext(Dispatchers.IO) {
+                        UriCache(getApplication()).copyInto(uri, sourceCache) { request != generation.get() }
+                    }
                 }
                 ensureActive()
                 mutableState.value = EditorState.Working(EditorState.Stage.DECODING)
                 // Keep ownership of a returned handle even if cancellation happens during open.
-                val active = withContext(NonCancellable) {
-                    withContext(nativeDispatcher) { NativeSession(NativeCore.open(cached.file.absolutePath),
-                        File(getApplication<Application>().cacheDir, "tool-assets/${UUID.randomUUID()}")) }
+                val active = trace.timed("openNs") {
+                    withContext(NonCancellable) {
+                        withContext(nativeDispatcher) { NativeSession(NativeCore.open(cached.file.absolutePath),
+                            File(getApplication<Application>().cacheDir, "tool-assets/${UUID.randomUUID()}")) }
+                    }
                 }
                 opened = active
                 ensureActive()
@@ -147,7 +177,9 @@ class EditorViewModel internal constructor(application: Application, internal va
                 mutableState.value = EditorState.Working(EditorState.Stage.RENDERING)
                 val result = withContext(nativeDispatcher) {
                     val handle = active.handle()
-                    EditorState.Ready(uri, request, render(handle), active.modules.read(NativeCore.listModules(handle)),
+                    val preview = trace.timed("previewNs") { render(handle, trace) }
+                    val modules = trace.timed("controlsNs") { active.modules.read(NativeCore.listModules(handle)) }
+                    EditorState.Ready(uri, request, preview, modules,
                         parseExportFormats(NativeCore.listExportFormats(handle)),
                         history = parseEditHistory(NativeCore.history(handle)), sourceName = cached.displayName)
                 }
@@ -428,6 +460,7 @@ class EditorViewModel internal constructor(application: Application, internal va
     private fun editWithSelection(changesNativeState: Boolean = true, retainMaskPhotoModule: String? = null,
                                   historyMove: Boolean = false,
                                   change: (Long) -> String?) {
+        val trace = previewMeasurement
         val current = mutableState.value as? EditorState.Ready ?: return
         val currentSession = session ?: return
         toneTargets.clear()
@@ -439,12 +472,14 @@ class EditorViewModel internal constructor(application: Application, internal va
             try {
                 val updated = withContext(nativeDispatcher) {
                     val handle = currentSession.handle()
-                    preferredSelection = change(handle)
+                    preferredSelection = trace.timed("changeNs") { change(handle) }
                     changed = changesNativeState
-                    val modules = currentSession.modules.read(NativeCore.listModules(handle))
-                    val history = parseEditHistory(NativeCore.history(handle))
-                    val preview = currentSession.previews.render(current, modules, history, historyMove) {
-                        render(handle)
+                    val modules = trace.timed("controlsNs") { currentSession.modules.read(NativeCore.listModules(handle)) }
+                    val history = trace.timed("historyNs") { parseEditHistory(NativeCore.history(handle)) }
+                    val preview = trace.timed("previewNs") {
+                        currentSession.previews.render(current, modules, history, historyMove) {
+                            render(handle, trace)
+                        }
                     }
                     val maskSelection = retainMaskPhotoModule?.let { operation ->
                         runCatching {
@@ -615,9 +650,13 @@ class EditorViewModel internal constructor(application: Application, internal va
         mutableState.value = EditorState.Empty
     }
 
-    private fun render(handle: Long): Bitmap {
+    private fun render(handle: Long, trace: PreviewMeasurement? = null): Bitmap {
         val dimensions = IntArray(2)
-        val rgba = NativeCore.renderPreview(handle, 2048, 2048, dimensions)
+        val rgba = if(trace == null) NativeCore.renderPreview(handle, 2048, 2048, dimensions)
+        else {
+            trace.rendered = true
+            trace.renderPreview(handle, 2048, 2048, dimensions)
+        }
         val width = dimensions[0]
         val height = dimensions[1]
         check(width in 1..2048 && height in 1..2048 && rgba.size.toLong() == width.toLong() * height * 4) {

@@ -33,6 +33,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -211,7 +214,25 @@ private fun BenchmarkResult(name: String, data: JSONObject, quick: Boolean) {
                         "%.1f".format(metric.getLong("p95") / divisor))
                 }
             }
+            if(quick) ModuleBreakdown(data)
         }
+    }
+}
+
+@Composable
+private fun ModuleBreakdown(data: JSONObject) {
+    val preview = remember(data) { moduleDurations(data.optJSONObject("previewStages")?.optJSONObject("firstPreview")) }
+    val export = remember(data) { moduleDurations(data.optJSONObject("exportStages")) }
+    if(preview.isEmpty() && export.isEmpty()) return
+    var expanded by remember(data) { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if(expanded) R.string.b1_hide_modules else R.string.b1_show_modules))
+    }
+    if(expanded) {
+        MetricRow(stringResource(R.string.b1_times), stringResource(R.string.b1_preview), stringResource(R.string.b1_export))
+        HorizontalDivider()
+        fun ms(ns: Long?) = ns?.let { "%.1f".format(it / 1e6) } ?: "-"
+        for(op in preview.keys + export.keys) MetricRow(op, ms(preview[op]), ms(export[op]))
     }
 }
 

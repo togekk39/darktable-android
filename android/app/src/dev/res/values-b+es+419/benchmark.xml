@@ -24,6 +24,8 @@
     <string name="b1_save_error">No se pudo guardar el informe. Prueba otra ubicación.</string>
     <string name="b1_result">%1$s · %2$d pares</string>
     <string name="b1_times">Tiempo (ms)</string>
+    <string name="b1_show_modules">Mostrar tiempos por módulo</string>
+    <string name="b1_hide_modules">Ocultar tiempos por módulo</string>
     <string name="b1_preview">Vista previa</string>
     <string name="b1_exposure">Exposición +1 EV</string>
     <string name="b1_export">Exportar PNG</string>

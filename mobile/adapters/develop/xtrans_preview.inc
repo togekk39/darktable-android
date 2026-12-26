@@ -1,6 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "common/interpolation.h"
 #include "imageio/xtrans_preview.h"
+#include "imageio/export_timing.h"
+
+// time a node on the dispatching thread, excluding recursion into its input
+static inline void _mobile_module_elapsed(const dt_mobile_export_timing_t *timing,
+                                         const dt_iop_module_t *module,
+                                         const gint64 start, const gboolean reused)
+{
+  if(timing && timing->module)
+    timing->module(timing->context, module->op, module->multi_priority,
+                   g_get_monotonic_time() - start, reused);
+}
 
 /* only bypass the known, unmasked raw pipeline. Other modules can depend
  * on external data or produce masks needed later in the pipe */
