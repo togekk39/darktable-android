@@ -3,6 +3,16 @@
 
 ## Unreleased
 
+- Full-size DNG and RAF exports can use less memory during rotation,
+  demosaicing and color processing. Fujifilm X-Trans previews reuse
+  sampling positions across rows. Undo and Redo can skip decoding
+  unchanged editing controls.
+
+- In the development build, tap a module in the RAW quick check to
+  inspect its processing steps. You can also compare how long Undo
+  and Redo spend refreshing the editing controls. Save `b1.json` for
+  detailed timings and cache reuse information.
+
 - Opening a RAW photo takes less time with the bundled white balance
   presets. Fujifilm X-Trans RAF previews and full-size exports use less
   memory. The editor can reuse crop dimensions from the first preview,
