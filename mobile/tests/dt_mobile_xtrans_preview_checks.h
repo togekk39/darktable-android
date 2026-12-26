@@ -156,7 +156,7 @@ static int mobile_export_pack_checks(void)
   pipe->dsc.datatype = TYPE_FLOAT;
   float *source = pipe->backbuf = pipe->cache.data[0];
   CHECK(!dt_mobile_xtrans_pack(pipe, capacity));
-  pipe->mobile_xtrans_export = TRUE;
+  pipe->mobile_raw_export = TRUE;
   CHECK(!dt_mobile_xtrans_pack(pipe, capacity + 1));
   pipe->input = source;
   CHECK(!dt_mobile_xtrans_pack(pipe, capacity));

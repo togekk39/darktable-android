@@ -80,6 +80,7 @@ internal class ExportMeasurement(val exportImage: (Long, String, String, Int) ->
 internal class PreviewMeasurement(val renderPreview: (Long, Int, Int, IntArray) -> ByteArray) {
     val durations = mutableMapOf<String, Long>()
     var rendered = false
+    var controlsReused = false
 }
 
 private inline fun <T> PreviewMeasurement?.timed(key: String, block: () -> T): T {
@@ -178,7 +179,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                 val result = withContext(nativeDispatcher) {
                     val handle = active.handle()
                     val preview = trace.timed("previewNs") { render(handle, trace) }
-                    val modules = trace.timed("controlsNs") { active.modules.read(NativeCore.listModules(handle)) }
+                    val modules = active.controls(handle, trace)
                     EditorState.Ready(uri, request, preview, modules,
                         parseExportFormats(NativeCore.listExportFormats(handle)),
                         history = parseEditHistory(NativeCore.history(handle)), sourceName = cached.displayName)
@@ -276,7 +277,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                             request.target, request.gestureId)
                         changed = true
                         check(output.isFinite()) { "The tone adjustment produced an invalid exposure" }
-                        val modules = active.modules.read(NativeCore.listModules(handle))
+                        val modules = active.controls(handle)
                         val preview = render(handle)
                         before.copy(preview = preview, previewCurrent = true, modules = modules,
                             history = parseEditHistory(NativeCore.history(handle)), notice = null,
@@ -296,7 +297,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                         val recovered = withContext(nativeDispatcher) {
                             runCatching {
                                 val handle = active.handle()
-                                val modules = active.modules.read(NativeCore.listModules(handle))
+                                val modules = active.controls(handle)
                                 val output = NativeCore.toneEqualizerOutput(handle, point.module, point.exposure)
                                 before.copy(modules = modules, history = parseEditHistory(NativeCore.history(handle)),
                                     previewCurrent = before.previewCurrent && !changed,
@@ -474,7 +475,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                     val handle = currentSession.handle()
                     preferredSelection = trace.timed("changeNs") { change(handle) }
                     changed = changesNativeState
-                    val modules = trace.timed("controlsNs") { currentSession.modules.read(NativeCore.listModules(handle)) }
+                    val modules = currentSession.controls(handle, trace)
                     val history = trace.timed("historyNs") { parseEditHistory(NativeCore.history(handle)) }
                     val preview = trace.timed("previewNs") {
                         currentSession.previews.render(current, modules, history, historyMove) {
@@ -503,7 +504,7 @@ class EditorViewModel internal constructor(application: Application, internal va
                         currentSession.previews.clear()
                         runCatching {
                             val handle = currentSession.handle()
-                            val modules = currentSession.modules.read(NativeCore.listModules(handle))
+                            val modules = currentSession.controls(handle)
                             current.copy(modules = modules, history = parseEditHistory(NativeCore.history(handle)),
                                 maskPhotoSelection = current.maskPhotoSelection.takeUnless { changed },
                                 toneSample = current.toneSample.takeUnless { changed },
@@ -686,7 +687,18 @@ class EditorViewModel internal constructor(application: Application, internal va
 /** Only the owning job uses the handle; close waits for that job to finish. */
 private class NativeSession(private var pointer: Long, val assetsDirectory: File) {
     val previews = PreviewHistory()
-    val modules = ModuleSnapshots()
+    private val modules = ModuleSnapshots()
+    fun controls(handle: Long, trace: PreviewMeasurement? = null) = trace.timed("controlsNs") {
+        val parts = if(trace != null) LongArray(2) else null
+        val bytes = NativeCore.moduleBytes(handle, parts)
+        val result = trace.timed("controlsReadNs") { modules.read(bytes) }
+        if(trace != null && parts != null) {
+            trace.durations["controlsBuildNs"] = parts[0]
+            trace.durations["controlsCopyNs"] = parts[1]
+            trace.controlsReused = modules.reused
+        }
+        result
+    }
     init { check(pointer != 0L) { "The native engine returned an invalid session" } }
     @Synchronized fun handle(): Long = pointer.also { check(it != 0L) { "The image session is closed" } }
     @Synchronized fun cancel() { if(pointer != 0L) NativeCore.cancel(pointer) }

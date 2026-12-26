@@ -1510,6 +1510,8 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
   dt_mobile_status status = begin_operation(engine, error, error_size);
   if(status != DT_MOBILE_OK) return status;
   update_crop_input_sizes(engine, NULL);
+  // modules in the same colorspace share the blend menu for this read
+  char *choices[DEVELOP_BLEND_CS_RGB_SCENE + 1] = { 0 };
   GString *description = g_string_new("[");
   gboolean first = TRUE;
   for(GList *item = engine->develop.iop; item; item = g_list_next(item))
@@ -1544,7 +1546,7 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
     append_scalar_controls(engine, module, &fields);
     append_mobile_lens_parameters(module, &fields);
     append_mobile_editor_actions(module, &fields);
-    append_mobile_blending_parameters(module, &fields);
+    append_mobile_blending_parameters(module, &fields, choices);
     append_mobile_zone_parameters(module, &fields);
     append_mobile_mask_parameters(module, &fields);
     append_mobile_liquify_parameters(module, &fields);
@@ -1560,6 +1562,7 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
       module->default_params && module->params && module->params_size > 0 ? "true" : "false");
     g_string_append_c(description, '}');
   }
+  for(size_t i = 0; i < G_N_ELEMENTS(choices); i++) g_free(choices[i]);
   g_string_append_c(description, ']');
   status = finish_json(description, json, error, error_size);
   end_operation(engine);

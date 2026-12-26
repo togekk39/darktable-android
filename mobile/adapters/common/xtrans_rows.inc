@@ -42,13 +42,31 @@ static inline void _mobile_horizontal_sample(dt_aligned_pixel_t vhs, const float
   }
 }
 
+// Interior taps form a contiguous span. Check once per output column,
+// leaving reflected and clipped edges on the indexed path.
+static void _mobile_xtrans_starts(int *starts, const int width, const int *lengths, const int *index)
+{
+  for(int x = 0; x < width; x++)
+  {
+    const int n = lengths[x];
+    starts[x] = n ? index[0] : -1;
+    for(int i = 1; i < n; i++)
+      if(index[i] != index[0] + i)
+      {
+        starts[x] = -1;
+        break;
+      }
+    index += n;
+  }
+}
+
 /* neighboring output rows share horizontal convolutions. Keep one vertical
  * footprint per worker and preserve the original vertical reduction order */
 static gboolean _mobile_xtrans_rows(dt_aligned_pixel_t **lines, dt_aligned_pixel_t *rows,
                                     int *tags, const uint32_t slots, const float *input,
                                     const size_t stride, const int *indices, const int count,
                                     const int width, const int *lengths, const int *index,
-                                    const float *kernel)
+                                    const float *kernel, const int *starts)
 {
   int low = INT_MAX, high = 0;
   for(int k = 0; k < count; k++)
@@ -70,7 +88,15 @@ static gboolean _mobile_xtrans_rows(dt_aligned_pixel_t **lines, dt_aligned_pixel
     for(int x = 0; x < width; x++)
     {
       dt_aligned_pixel_t pixel = { 0.0f };
-      _mobile_horizontal_sample(pixel, in, index + offset, kernel + offset, lengths[x]);
+      if(starts[x] >= 0)
+      {
+        const float *src = in + (size_t)starts[x] * 4;
+        for(int i = 0; i < lengths[x]; i++, src += 4)
+          for_each_channel(c, aligned(src,pixel:16))
+            pixel[c] += src[c] * kernel[offset + i];
+      }
+      else
+        _mobile_horizontal_sample(pixel, in, index + offset, kernel + offset, lengths[x]);
       copy_pixel(lines[k][x], pixel);
       offset += lengths[x];
     }

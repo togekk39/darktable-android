@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "dt_mobile.h"
 #ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
 #include "imageio/export_timing.h"
@@ -164,6 +165,40 @@ static jstring metadata(JNIEnv *env, jlong handle, int formats)
 }
 JNIEXPORT jstring JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_listModules(JNIEnv *env, jobject self, jlong handle)
 { (void)self; return metadata(env, handle, 0); }
+
+static jlong monotonic_ns(void)
+{
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (jlong)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+// the editor compares UTF-8 bytes before decoding a new control snapshot
+JNIEXPORT jbyteArray JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_moduleBytes(
+    JNIEnv *env, jobject self, jlong handle, jlongArray timings)
+{
+  (void)self;
+  if(!handle || (timings && (*env)->GetArrayLength(env, timings) < 2))
+  { throw_io(env, "invalid module request"); return NULL; }
+  dt_mobile_session *session = (dt_mobile_session *)(intptr_t)handle;
+  char *json = NULL;
+  const jlong start = timings ? monotonic_ns() : 0;
+  const dt_mobile_status status = dt_mobile_modules(session, &json);
+  if(status != DT_MOBILE_OK) { dt_mobile_free_buffer(json); throw_status(env, session, status); return NULL; }
+  const size_t length = json ? strlen(json) : 0;
+  if(!length || length > INT_MAX)
+  { dt_mobile_free_buffer(json); throw_io(env, "invalid module data"); return NULL; }
+  const jlong generated = timings ? monotonic_ns() : 0;
+  jbyteArray bytes = (*env)->NewByteArray(env, (jsize)length);
+  if(bytes) (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)length, (const jbyte *)json);
+  dt_mobile_free_buffer(json);
+  if(timings && bytes && !(*env)->ExceptionCheck(env))
+  {
+    const jlong result[] = { generated - start, monotonic_ns() - generated };
+    (*env)->SetLongArrayRegion(env, timings, 0, 2, result);
+  }
+  return bytes;
+}
 JNIEXPORT jstring JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_listExportFormats(JNIEnv *env, jobject self, jlong handle)
 { (void)self; return metadata(env, handle, 1); }
 JNIEXPORT jstring JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_history(JNIEnv *env, jobject self, jlong handle)
@@ -463,7 +498,8 @@ typedef struct module_sink
   jmethodID record;
 } module_sink;
 
-static void record_module(void *context, const char *op, int instance, int64_t elapsed_us, int reused)
+static void record_module(void *context, const char *op, int instance, int64_t elapsed_us, int reused,
+                          const dt_mobile_module_timing_t *parts)
 {
   const module_sink *sink = context;
   JNIEnv *env = sink->env;
@@ -471,8 +507,22 @@ static void record_module(void *context, const char *op, int instance, int64_t e
   // plugin operation identifiers are ASCII and never contain user labels
   jstring name = (*env)->NewStringUTF(env, op);
   if(!name) return;
-  (*env)->CallVoidMethod(env, sink->receiver, sink->record, name, (jint)instance,
-                         (jlong)(elapsed_us * 1000), (jboolean)reused);
+  const jlong values[] = {
+    parts->input_us * 1000, parts->process_us * 1000, parts->finish_us * 1000,
+    parts->copy_us * 1000, parts->lookup_us * 1000, parts->interpolate_us * 1000,
+    parts->border_us * 1000, parts->resample_us * 1000, parts->store_us * 1000,
+    parts->calls, parts->bands
+  };
+  const jsize count = sizeof(values) / sizeof(values[0]);
+  jlongArray stages = (*env)->NewLongArray(env, count);
+  if(stages)
+  {
+    (*env)->SetLongArrayRegion(env, stages, 0, count, values);
+    if(!(*env)->ExceptionCheck(env))
+      (*env)->CallVoidMethod(env, sink->receiver, sink->record, name, (jint)instance,
+                             (jlong)(elapsed_us * 1000), (jboolean)reused, stages);
+    (*env)->DeleteLocalRef(env, stages);
+  }
   (*env)->DeleteLocalRef(env, name);
 }
 
@@ -482,7 +532,7 @@ static int init_module_sink(module_sink *sink)
   if(!sink->receiver) { throw_io(env, "module timing collector is required"); return 0; }
   jclass type = (*env)->GetObjectClass(env, sink->receiver);
   if(!type) return 0;
-  sink->record = (*env)->GetMethodID(env, type, "record", "(Ljava/lang/String;IJZ)V");
+  sink->record = (*env)->GetMethodID(env, type, "record", "(Ljava/lang/String;IJZ[J)V");
   (*env)->DeleteLocalRef(env, type);
   return sink->record != NULL;
 }

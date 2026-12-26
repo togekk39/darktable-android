@@ -65,6 +65,11 @@ if(DT_MOBILE_WITH_DARKTABLE_ENGINE)
   get_property(_dt_mobile_runtime_iops GLOBAL PROPERTY DT_PLUGIN_IOPS)
   get_property(_dt_mobile_runtime_formats GLOBAL PROPERTY DT_PLUGIN_FORMATS)
   get_property(_dt_mobile_runtime_storages GLOBAL PROPERTY DT_PLUGIN_STORAGES)
+  # glibc hides madvise in strict C99 mode. Exercise the same page
+  # release path as Android in the Linux demosaic plugin.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET demosaic)
+    target_compile_definitions(demosaic PRIVATE _DEFAULT_SOURCE)
+  endif()
   add_custom_target(dt_mobile_modules)
   add_dependencies(dt_mobile_modules lib_darktable
     ${_dt_mobile_runtime_iops} ${_dt_mobile_runtime_formats} ${_dt_mobile_runtime_storages}
@@ -266,6 +271,7 @@ if(DT_MOBILE_BUILD_TESTS)
       target_compile_features(dt_mobile_rawspeed_gpr_test PRIVATE cxx_std_20)
       target_link_libraries(dt_mobile_rawspeed_gpr_test PRIVATE rawspeed dt_mobile_gpr_sdk)
       add_executable(dt_mobile_raw_engine_test tests/dt_mobile_raw_engine_test.c)
+      target_include_directories(dt_mobile_raw_engine_test PRIVATE adapters/include)
       target_link_libraries(dt_mobile_raw_engine_test PRIVATE dt_mobile_core dt_mobile_gpr_sdk)
       add_dependencies(dt_mobile_raw_engine_test ${_dt_mobile_iops} png deploy darktablerc_file)
       foreach(_dt_gpr_sample IN LISTS _dt_gpr_samples)

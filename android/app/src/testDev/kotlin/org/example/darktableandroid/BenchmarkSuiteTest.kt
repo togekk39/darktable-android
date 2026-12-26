@@ -36,32 +36,63 @@ class BenchmarkSuiteTest {
     @Test fun moduleTimingsPreserveOrderInstancesAndDistinguishBothCacheLayers() {
         val trace = PreviewMeasurement { _, _, _, _ -> error("unused") }
         trace.durations["controlsNs"] = 9_000_000L
+        trace.controlsReused = true
         val timings = ModuleTimings()
         val hit = timings.previewReport(trace)
         assertTrue(hit.getBoolean("previewReused"))
+        assertTrue(hit.getBoolean("controlsReused"))
         assertEquals(0, hit.getJSONArray("modules").length())
         assertEquals(9_000_000L, hit.getLong("controlsNs"))
         trace.rendered = true
-        timings.record("demosaic", 0, 3_500_000_000L, true)
-        timings.record("exposure", 0, 312_000, false)
-        timings.record("exposure", 2, 401_000, false)
+        trace.controlsReused = false
+        timings.record("demosaic", 0, 3_500_000_000L, true, LongArray(11).apply { this[4] = 3_400_000_000L })
+        timings.record("exposure", 0, 312_000, false, LongArray(11))
+        timings.record("exposure", 2, 401_000, false, LongArray(11))
         val fresh = timings.previewReport(trace)
         assertFalse(fresh.getBoolean("previewReused"))
+        assertFalse(fresh.getBoolean("controlsReused"))
         val rows = fresh.getJSONArray("modules")
         assertEquals(3, rows.length())
         assertEquals("demosaic", rows.getJSONObject(0).getString("op"))
         assertEquals(3_500_000_000L, rows.getJSONObject(0).getLong("elapsedNs"))
         assertTrue(rows.getJSONObject(0).getBoolean("reused"))
+        assertEquals(3_400_000_000L, rows.getJSONObject(0).getJSONObject("stages").getLong("lookupNs"))
         assertFalse(rows.getJSONObject(1).getBoolean("reused"))
         assertEquals(2, rows.getJSONObject(2).getInt("instance"))
         assertEquals(0, hit.getJSONArray("modules").length())
-        timings.record("exposure", 0, 23_000, false)
+        timings.record("exposure", 0, 23_000, false, LongArray(11))
         val totals = moduleDurations(timings.previewReport(trace))
         assertEquals(listOf("demosaic", "exposure", "exposure@2"), totals.keys.toList())
         assertEquals(335_000L, totals.getValue("exposure"))
         assertEquals(401_000L, totals.getValue("exposure@2"))
         assertTrue(moduleDurations(JSONObject()).isEmpty())
         assertTrue(moduleDurations(null).isEmpty())
+    }
+
+    @Test fun separatesModuleStagesFromNestedDemosaicDetails() {
+        val sample = ModuleTimings()
+        sample.record("demosaic", 0, 400, false, longArrayOf(12, 350, 15, 2, 1, 240, 7, 90, 3, 1, 6))
+        sample.record("colorout", 0, 175, false, longArrayOf(20, 110, 9, 30, 0, 0, 0, 0, 0, 12, 12))
+        val modules = sample.report()
+        val raw = modules.getJSONObject(0).getJSONObject("stages")
+        assertEquals(6, raw.getInt("bands"))
+        assertEquals(350L, raw.getLong("processNs"))
+        val details = raw.getJSONObject("processDetails")
+        assertEquals(240L, details.getLong("interpolateNs"))
+        assertEquals(7L, details.getLong("borderNs"))
+        assertEquals(90L, details.getLong("resampleNs"))
+        assertEquals(3L, details.getLong("storeNs"))
+        val output = modules.getJSONObject(1).getJSONObject("stages")
+        assertFalse(output.has("processDetails"))
+        assertEquals(12, output.getInt("calls"))
+        assertEquals(20L, output.getLong("inputNs"))
+        assertEquals(110L, output.getLong("processNs"))
+        assertEquals(9L, output.getLong("finishNs"))
+        assertEquals(30L, output.getLong("copyNs"))
+        val report = JSONObject().put("modules", modules)
+        assertEquals(mapOf("demosaic" to 240L), moduleDurations(report, "interpolateNs"))
+        assertEquals(110L, moduleDurations(report, "processNs").getValue("colorout"))
+        assertTrue(moduleDurations(report, "absent").isEmpty())
     }
 
     @Test fun exportStagesPreserveNanosecondsAndRejectIncompleteMeasurements() {

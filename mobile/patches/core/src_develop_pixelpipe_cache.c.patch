@@ -5,7 +5,7 @@
  
 -  if(((cache->entries == DT_PIPECACHE_MIN) && (cache->size[cline] < size))
 +  // after downsampling, let the preview release its full-size raw buffers
-+  const gboolean shrink = pipe->xtrans_preview && pipe->image.buf_dsc.filters == 9u
++  const gboolean shrink = pipe->xtrans_preview && pipe->image.buf_dsc.filters != 0
 +                          && cache->size[cline] > size;
 +  if(((cache->entries == DT_PIPECACHE_MIN) && (shrink || cache->size[cline] < size))
       || ((cache->entries > DT_PIPECACHE_MIN) && (cache->size[cline] != size)))

@@ -39,4 +39,17 @@
     <string name="b1_resume">繼續測試 · %1$d / %2$d</string>
     <string name="b1_memory">為避免記憶體不足，測試已停止。請先儲存報告，等 App 重新啟動後再繼續。</string>
     <string name="b1_incompatible">目前的 APK 或裝置無法續測。請先儲存上次的報告再開始新測試。</string>
+    <string name="b1_show_steps">顯示處理步驟</string>
+    <string name="b1_hide_steps">收合處理步驟</string>
+    <string name="b1_input">輸入準備</string>
+    <string name="b1_process">處理總計</string>
+    <string name="b1_interpolate">插值</string>
+    <string name="b1_border">邊界</string>
+    <string name="b1_resample">重新取樣</string>
+    <string name="b1_store">寫入快取</string>
+    <string name="b1_finish">後處理</string>
+    <string name="b1_copy">複製</string>
+    <string name="b1_controls">控制項（毫秒）</string>
+    <string name="b1_build_controls">產生資料</string>
+    <string name="b1_read_controls">讀取或解析</string>
 </resources>

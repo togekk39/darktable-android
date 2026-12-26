@@ -34,33 +34,48 @@ internal object BenchmarkExport {
 // Build the JSON after the measured draw, keeping repeated operations in order.
 @Keep
 internal class ModuleTimings {
-    private class Entry(val op: String, val instance: Int, val ns: Long, val reused: Boolean)
+    private class Entry(val op: String, val instance: Int, val ns: Long, val reused: Boolean, val parts: LongArray)
     private val rows = ArrayList<Entry>()
 
-    fun record(op: String, instance: Int, ns: Long, reused: Boolean) {
-        rows.add(Entry(op, instance, ns, reused))
+    fun record(op: String, instance: Int, ns: Long, reused: Boolean, parts: LongArray) {
+        rows.add(Entry(op, instance, ns, reused, parts))
     }
 
     fun report() = JSONArray().apply {
-        for(row in rows) put(JSONObject().put("op", row.op).put("instance", row.instance)
-            .put("elapsedNs", row.ns).put("reused", row.reused))
+        for(row in rows) {
+            val p = row.parts
+            check(p.size == 11 && p.all { it >= 0 })
+            val stages = JSONObject().put("inputNs", p[0]).put("processNs", p[1]).put("finishNs", p[2])
+                .put("copyNs", p[3]).put("lookupNs", p[4]).put("calls", p[9]).put("bands", p[10])
+            if(row.op == "demosaic") stages.put("processDetails", JSONObject()
+                .put("interpolateNs", p[5]).put("borderNs", p[6]).put("resampleNs", p[7]).put("storeNs", p[8]))
+            put(JSONObject().put("op", row.op).put("instance", row.instance)
+                .put("elapsedNs", row.ns).put("reused", row.reused).put("stages", stages))
+        }
     }
 
     fun previewReport(trace: PreviewMeasurement) = JSONObject().apply {
         for((key, value) in trace.durations) put(key, value)
         put("previewReused", !trace.rendered)
+        put("controlsReused", trace.controlsReused)
         put("modules", report())
     }
 }
 
-internal fun moduleDurations(stage: JSONObject?): Map<String, Long> {
+internal fun moduleDurations(stage: JSONObject?, step: String? = null): Map<String, Long> {
     val rows = stage?.optJSONArray("modules") ?: return emptyMap()
     val result = linkedMapOf<String, Long>()
     for(i in 0 until rows.length()) {
         val row = rows.getJSONObject(i)
         val instance = row.getInt("instance")
         val id = row.getString("op") + if(instance == 0) "" else "@$instance"
-        result[id] = (result[id] ?: 0L) + row.getLong("elapsedNs")
+        val ns = if(step == null) row.getLong("elapsedNs") else {
+            val stages = row.optJSONObject("stages") ?: continue
+            val source = if(stages.has(step)) stages else stages.optJSONObject("processDetails") ?: continue
+            if(!source.has(step)) continue
+            source.getLong(step)
+        }
+        result[id] = (result[id] ?: 0L) + ns
     }
     return result
 }

@@ -19,16 +19,22 @@
 
 typedef struct module_measurements
 {
-  int count, output, invalid;
+  int count, output, invalid, calls;
   int64_t total_us;
 } module_measurements;
 
-static void measure_module(void *context, const char *op, int instance, int64_t elapsed_us, int reused)
+static void measure_module(void *context, const char *op, int instance, int64_t elapsed_us, int reused,
+                           const dt_mobile_module_timing_t *parts)
 {
   module_measurements *sample = context;
   sample->count++;
   sample->output += !strcmp(op, "colorout");
   sample->invalid += !*op || instance < 0 || elapsed_us < 0 || reused;
+  sample->invalid += parts->input_us + parts->process_us + parts->finish_us
+    + parts->copy_us + parts->lookup_us > elapsed_us;
+  sample->invalid += parts->interpolate_us + parts->border_us + parts->resample_us
+    + parts->store_us > parts->process_us;
+  sample->calls += parts->calls;
   sample->total_us += elapsed_us;
 }
 
@@ -458,6 +464,7 @@ int main(int argc, char **argv)
   CHECK(dt_mobile_set_export_timing(NULL) == &preview_trace);
   ENGINE_OK(preview_status);
   CHECK(!preview_modules.invalid && preview_modules.count > 1 && preview_modules.output == 1);
+  CHECK(preview_modules.calls > 0);
   const int measured_count = preview_modules.count;
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &after, &edited_width, &edited_height));
   CHECK(preview_modules.count == measured_count);
@@ -649,6 +656,7 @@ int main(int argc, char **argv)
   CHECK(timing.pipeline_us > 0 && timing.pack_us >= 0 && timing.png_us > 0 && timing.write_us >= 0);
   CHECK(!timing.packed && timing.png_workers == 1);
   CHECK(!export_modules.invalid && export_modules.count > 1 && export_modules.output == 1);
+  CHECK(export_modules.calls > 0);
   CHECK(export_modules.total_us > 0 && export_modules.total_us <= timing.pipeline_us);
   CHECK(png_dimensions(argv[2], &output_width, &output_height));
   CHECK(output_width == source_width && output_height == source_height);

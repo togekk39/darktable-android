@@ -6,7 +6,7 @@
    size_t mask_distort_buf_size[2];
 +  struct dt_imageio_toneequal_sample_t *toneequal_sample;
 +  struct dt_mobile_xtrans_cache_t *xtrans_preview;
-+  gboolean mobile_xtrans_export;
++  gboolean mobile_raw_export;
    // sum of all per-piece detail/raster mask caches currently allocated in this pipe
    size_t mask_cache_size;
    gint64 started_time; // monotonic timestamp (in microseconds) when the pipe started

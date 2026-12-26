@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
-/* the two-line export pipe consumes its input exactly once. Only point
- * operations can overwrite processed rows without changing later rows */
-static int _mobile_export_rows(const dt_dev_pixelpipe_iop_t *piece,
+/* the two-line export pipe consumes its input exactly once. Point
+ * operations work on independent bands. A vertical flip needs a pair */
+static int _mobile_export_rows(dt_dev_pixelpipe_iop_t *piece,
                                const void *input,
                                const dt_iop_buffer_dsc_t *format,
                                const dt_iop_roi_t *in,
@@ -22,12 +22,28 @@ static int _mobile_export_rows(const dt_dev_pixelpipe_iop_t *piece,
      || memcmp(in, out, sizeof(*in)))
     return 0;
 
-  if(!dt_iop_module_is(module, "exposure") && !dt_iop_module_is(module, "colorin")
+  if(dt_iop_module_is(module, "flip"))
+  {
+    // restrict flips to the whole image. A transpose or a crop can
+    // read rows beyond the two bands held in scratch
+    if(piece->buf_in.width != in->width || piece->buf_in.height != in->height
+       || format->cst != IOP_CS_RGB || in->height < 64
+       || (size_t)in->height * in->width * sizeof(dt_aligned_pixel_t) % DT_CACHELINE_BYTES)
+      return 0;
+    const dt_iop_roi_t top = { 0, 0, in->width, 16, 1.0f };
+    dt_iop_roi_t source;
+    module->modify_roi_in(piece->module, piece, &top, &source);
+    if(source.x || source.width != in->width || source.height != top.height
+       || (source.y && source.y != in->height - top.height))
+      return 0;
+  }
+  else if(!dt_iop_module_is(module, "exposure") && !dt_iop_module_is(module, "colorin")
      && !dt_iop_module_is(module, "channelmixerrgb") && !dt_iop_module_is(module, "sigmoid")
      && !dt_iop_module_is_finalscale(module) && !dt_iop_module_is(module, "colorout"))
     return 0;
 
-  return dt_mobile_xtrans_export_rows(&pipe->cache, input, format, in);
+  const int rows = dt_mobile_xtrans_export_rows(&pipe->cache, input, format, in);
+  return dt_iop_module_is(module, "flip") ? (rows / 2) & ~15 : rows;
 }
 
 static gboolean _mobile_process_bands(dt_dev_pixelpipe_iop_t *piece,
@@ -46,25 +62,52 @@ static gboolean _mobile_process_bands(dt_dev_pixelpipe_iop_t *piece,
     return FALSE;
   const int other = (pipe->cache.calls & 1) ^ 1;
   pipe->cache.hash[other] = DT_INVALID_HASH;
-  void *scratch = pipe->cache.data[other];
+  float *scratch = pipe->cache.data[other];
+  const gboolean flip = dt_iop_module_is(module, "flip");
+  dt_mobile_module_timing_t *parts = dt_mobile_module_timing();
   dt_times_t start;
   dt_get_perf_times(&start);
-  for(int y = 0; y < full->height;)
+  for(int y = 0, end = full->height; y < end;)
   {
     if(_pipe_has_shutdown(pipe)) return TRUE;
-    const dt_iop_roi_t roi = { 0, y, full->width, MIN(rows, full->height - y), 1.0f };
-    float *band = input + (size_t)y * full->width * 4;
-    // exposure and white balance update the descriptor once per image
-    pipe->dsc = piece->dsc_out;
-    dt_iop_buffer_dsc_t *format = &pipe->dsc;
-    dt_develop_tiling_t tiling = { .factor_cl = -1.0f, .maxbuf_cl = -1.0f };
-    module->tiling_callback(module, piece, &roi, &roi, &tiling);
-    dt_pixelpipe_flow_t flow = PIXELPIPE_FLOW_NONE | PIXELPIPE_FLOW_HISTOGRAM_NONE;
-    if(_pixelpipe_process_on_CPU(pipe, dev, band, input_format, &roi, &scratch, &format,
-                                 &roi, module, piece, &tiling, &flow, pos))
-      return TRUE;
-    dt_iop_image_copy_by_size(band, scratch, roi.width, roi.height, 4);
-    y += roi.height;
+    const int count = flip && end - y > 2 * rows ? 2 : 1;
+    const int height = count == 2 ? rows : MIN(flip ? 2 * rows : rows, end - y);
+    const size_t stride = (size_t)full->width * 4;
+    // finish reading both ends before replacing either one. A final
+    // unpaired strip fits in the combined scratch space
+    for(int i = 0; i < count; i++)
+    {
+      const dt_iop_roi_t roi = { 0, i ? end - height : y, full->width, height, 1.0f };
+      dt_iop_roi_t source = roi;
+      if(flip) module->modify_roi_in(module, piece, &roi, &source);
+      if(source.x || source.width != roi.width || source.height != height
+         || (source.y != roi.y && source.y != full->height - roi.y - height))
+        return TRUE;
+      float *band = input + stride * source.y;
+      void *target = scratch + stride * height * i;
+      // exposure and white balance update the descriptor once per image
+      pipe->dsc = piece->dsc_out;
+      dt_iop_buffer_dsc_t *format = &pipe->dsc;
+      dt_develop_tiling_t tiling = { .factor_cl = -1.0f, .maxbuf_cl = -1.0f };
+      module->tiling_callback(module, piece, &source, &roi, &tiling);
+      dt_pixelpipe_flow_t flow = PIXELPIPE_FLOW_NONE | PIXELPIPE_FLOW_HISTOGRAM_NONE;
+      if(_pixelpipe_process_on_CPU(pipe, dev, band, input_format, &source, &target,
+                                   &format, &roi, module, piece, &tiling, &flow, pos))
+        return TRUE;
+    }
+    const gint64 copy_start = parts ? g_get_monotonic_time() : 0;
+    dt_iop_image_copy_by_size(input + stride * y, scratch, full->width, height, 4);
+    if(count == 2)
+    {
+      end -= height;
+      dt_iop_image_copy_by_size(input + stride * end, scratch + stride * height, full->width, height, 4);
+    }
+    if(parts)
+    {
+      parts->bands += count;
+      parts->copy_us += g_get_monotonic_time() - copy_start;
+    }
+    y += height;
   }
   dt_show_times_f(&start, "[dev_pixelpipe]", "processed %s in %d-row bands", module->op, rows);
   return FALSE;

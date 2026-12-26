@@ -39,4 +39,17 @@
     <string name="b1_resume">resume · %1$d / %2$d</string>
     <string name="b1_memory">stopped to protect memory. Save the report. Wait until the app has restarted before continuing</string>
     <string name="b1_incompatible">cannot resume with this APK or device. Save the previous report before starting again</string>
+    <string name="b1_show_steps">Show processing steps</string>
+    <string name="b1_hide_steps">Hide processing steps</string>
+    <string name="b1_input">Input preparation</string>
+    <string name="b1_process">Processing total</string>
+    <string name="b1_interpolate">Interpolation</string>
+    <string name="b1_border">Borders</string>
+    <string name="b1_resample">Resampling</string>
+    <string name="b1_store">Cache write</string>
+    <string name="b1_finish">Finishing</string>
+    <string name="b1_copy">Copy</string>
+    <string name="b1_controls">Controls (ms)</string>
+    <string name="b1_build_controls">Generate</string>
+    <string name="b1_read_controls">Read or parse</string>
 </resources>

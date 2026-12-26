@@ -23,7 +23,7 @@
 +  // once per row and encode residuals without a long dictionary search
 +  const gboolean fast_photo = p->bpp == 8 && p->compression == 5
 +    && pipe && dt_image_is_raw(&pipe->image) && !g_strcmp0(darktable.progname, "darktable-mobile");
-+  const gboolean huffman = fast_photo && pipe->mobile_xtrans_export
++  const gboolean huffman = fast_photo && pipe->mobile_raw_export && pipe->image.buf_dsc.filters == 9u
 +    && dt_mobile_png_use_huffman(ivoid, width, height);
 +  const int workers = MIN(MOBILE_PNG_WORKERS, darktable.num_openmp_threads);
 +  // allocate before setjmp so a write error can always release the workspace

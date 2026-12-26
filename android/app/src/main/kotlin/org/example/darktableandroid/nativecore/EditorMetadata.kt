@@ -82,18 +82,32 @@ internal fun List<EditorModule>.initialControlModule(): String? =
  * usually alternate between two snapshots, even when the preview is cached.
  * A history position alone can refer to a different edit after branching. */
 internal class ModuleSnapshots {
-    private val entries = LinkedHashMap<String, List<EditorModule>>(2, 0.75f, true)
+    private class Entry(val utf8: ByteArray, val modules: List<EditorModule>)
+    private val entries = ArrayList<Entry>(2)
+    var reused = false
+        private set
 
-    fun read(json: String): List<EditorModule> {
-        if(json.length > 512 * 1024) return parseModules(json)
-        entries[json]?.let { return it }
-        val modules = parseModules(json)
-        if(entries.size == 2) entries.remove(entries.keys.first())
-        entries[json] = modules
+    // take ownership of a fresh JNI array. Compare at most two snapshots
+    // before allocating a String, decoding UTF-8 or parsing JSON
+    fun read(utf8: ByteArray): List<EditorModule> {
+        val match = entries.indexOfFirst { it.utf8.contentEquals(utf8) }
+        reused = match >= 0
+        if(reused) {
+            val hit = entries.removeAt(match)
+            entries.add(hit)
+            return hit.modules
+        }
+        val modules = parseModules(utf8.toString(Charsets.UTF_8))
+        if(utf8.size > 512 * 1024) return modules
+        if(entries.size == 2) entries.removeAt(0)
+        entries.add(Entry(utf8, modules))
         return modules
     }
 
-    fun clear() = entries.clear()
+    fun clear() {
+        entries.clear()
+        reused = false
+    }
 }
 
 internal fun parseModules(json: String): List<EditorModule> = JSONArray(json).let { modules ->

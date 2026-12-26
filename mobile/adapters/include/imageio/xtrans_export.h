@@ -33,7 +33,7 @@ static inline gboolean dt_mobile_xtrans_pack(dt_dev_pixelpipe_t *pipe, const siz
 {
   const dt_dev_pixelpipe_cache_t *cache = &pipe->cache;
   const int active = cache->calls & 1;
-  if(!pipe->mobile_xtrans_export || !pixels || !pipe->backbuf || pipe->backbuf == pipe->input
+  if(!pipe->mobile_raw_export || !pixels || !pipe->backbuf || pipe->backbuf == pipe->input
      || cache->entries != DT_PIPECACHE_MIN || cache->data[active] != pipe->backbuf
      || pipe->dsc.channels != 4 || pipe->dsc.datatype != TYPE_FLOAT
      || pixels > cache->size[active] / (4 * sizeof(float)))

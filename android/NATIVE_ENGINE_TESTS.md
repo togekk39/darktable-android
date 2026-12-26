@@ -453,12 +453,21 @@ still covers the whole operation through the next draw. `outputBytes`
 records the final file size. `packedInPlace` identifies reuse of the
 finished float buffer and `pngWorkers` gives the configured PNG worker
 count. Controls and the external runner keep their original metrics.
+On eligible full-size CPU exports, Bayer and X-Trans RAW images can
+use smaller working buffers for point operations and full-frame flips
+that preserve the axes. A transpose, crop or blend can require the
+regular path. The PNG worker policy is independent of buffer reuse.
 
 On-device trials include `diagnostics.previewStages` entries for
 `firstPreview`, `exposure`, `undo` and `redo`. Each records `controlsNs` for
 refreshing the editing controls and `previewNs` for obtaining the bitmap.
 The first preview also reports `copyNs` and `openNs`. Subsequent actions
 report `changeNs` and `historyNs`. These intervals exclude the final draw.
+Inside `controlsNs`, `controlsBuildNs` measures native control generation,
+`controlsCopyNs` measures the UTF-8 transfer to the JVM and `controlsReadNs`
+covers the snapshot comparison and any JSON parsing. A `controlsReused`
+value of true means the complete UTF-8 payload matched one of the last
+two cached descriptions. A bitmap hit and a controls hit are independent.
 
 Each preview entry and `diagnostics.exportStages` contain a `modules` array
 in processing order. Each row records the operation (`op`), its `instance`,
@@ -470,6 +479,26 @@ part of `previewNs` or `pipelineNs`, so do not add them to those totals.
 Expand the module table in a quick check to compare the first preview
 and export in milliseconds. The saved JSON retains all four previews
 and individual calls, including repeated instances.
+
+Tap a module row marked with a plus sign for processing steps.
+Demosaicing opens first. The table also compares control refresh steps
+for Undo and Redo. Older reports can still show module totals.
+Each new module row includes a `stages` object. Its wall times in
+nanoseconds accumulate across calls and fall within `elapsedNs`.
+
+- `lookupNs` measures the X-Trans preview cache probe.
+- `inputNs`, `processNs` and `finishNs` cover CPU input preparation,
+  module processing and post-processing respectively.
+- `copyNs` covers writing completed export bands back to the image.
+- `calls` counts CPU processing calls. `bands` counts demosaic passes
+  over image regions or export bands. A single call can span many bands.
+
+For demosaicing, `stages.processDetails` breaks down part of `processNs`
+into `interpolateNs`, `borderNs`, `resampleNs` and `storeNs` (preview cache
+write). A step can be zero if skipped or measured inside another step,
+for example when an algorithm handles borders during interpolation.
+Setup and dispatch can leave some time unclassified. Avoid adding any
+nested timings to their parent.
 
 Compare reports from this mode using the same physical phone and conditions.
 Sessions reopen within the same app process. Cold and warm activity starts,

@@ -4,13 +4,16 @@
 #include "imageio/export_timing.h"
 
 // time a node on the dispatching thread, excluding recursion into its input
-static inline void _mobile_module_elapsed(const dt_mobile_export_timing_t *timing,
+static inline void _mobile_module_elapsed(dt_mobile_export_timing_t *timing,
                                          const dt_iop_module_t *module,
                                          const gint64 start, const gboolean reused)
 {
   if(timing && timing->module)
+  {
     timing->module(timing->context, module->op, module->multi_priority,
-                   g_get_monotonic_time() - start, reused);
+                   g_get_monotonic_time() - start, reused, &timing->current);
+    timing->current = (dt_mobile_module_timing_t){ 0 };
+  }
 }
 
 /* only bypass the known, unmasked raw pipeline. Other modules can depend
