@@ -232,7 +232,23 @@ static int update_mobile_raster_parameter(dt_iop_module_t *module, const char *p
   return -1;
 }
 
-static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter_json *description)
+static char *mobile_blend_choices(dt_develop_blend_colorspace_t colorspace)
+{
+  GString *json = g_string_new(NULL);
+  for(size_t k = 0; dt_develop_blend_mode_names[k].name; k++)
+  {
+    const dt_introspection_type_enum_tuple_t *choice = dt_develop_blend_mode_names + k;
+    if(!mobile_blending_mode_allowed(colorspace, choice->value)) continue;
+    if(json->len) g_string_append_c(json, ',');
+    g_string_append_printf(json, "{\"value\":%d,\"label\":", choice->value);
+    json_string(json, choice->description && choice->description[0] ? choice->description : choice->name);
+    g_string_append_c(json, '}');
+  }
+  return g_string_free(json, FALSE);
+}
+
+static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter_json *description,
+                                              char **choices)
 {
   if(!mobile_blending_available(module)) return;
   const dt_develop_blend_params_t *p = module->blend_params, *d = module->default_blendop_params;
@@ -260,17 +276,8 @@ static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter
   if(mobile_blending_mode_allowed(colorspace, original))
     g_string_append_printf(json, ",\"default\":%u", original);
   g_string_append(json, ",\"choices\":[");
-  gboolean first = TRUE;
-  for(size_t k = 0; dt_develop_blend_mode_names[k].name; k++)
-  {
-    const dt_introspection_type_enum_tuple_t *choice = dt_develop_blend_mode_names + k;
-    if(!mobile_blending_mode_allowed(colorspace, choice->value)) continue;
-    if(!first) g_string_append_c(json, ',');
-    first = FALSE;
-    g_string_append_printf(json, "{\"value\":%d,\"label\":", choice->value);
-    json_string(json, choice->description && choice->description[0] ? choice->description : choice->name);
-    g_string_append_c(json, '}');
-  }
+  if(!choices[colorspace]) choices[colorspace] = mobile_blend_choices(colorspace);
+  g_string_append(json, choices[colorspace]);
   g_string_append(json, "]}");
   append_mobile_raster_parameters(module, description);
   append_mobile_parametric_parameters(module, description);

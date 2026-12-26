@@ -24,6 +24,8 @@
     <string name="b1_save_error">No se pudo guardar el informe. Prueba otra ubicación.</string>
     <string name="b1_result">%1$s · %2$d pares</string>
     <string name="b1_times">Tiempo (ms)</string>
+    <string name="b1_show_modules">Mostrar tiempos por módulo</string>
+    <string name="b1_hide_modules">Ocultar tiempos por módulo</string>
     <string name="b1_preview">Vista previa</string>
     <string name="b1_exposure">Exposición +1 EV</string>
     <string name="b1_export">Exportar PNG</string>
@@ -37,4 +39,17 @@
     <string name="b1_resume">Reanudar · %1$d / %2$d</string>
     <string name="b1_memory">Prueba detenida para proteger la memoria. Guarda el informe y espera a que se reinicie la app antes de continuar.</string>
     <string name="b1_incompatible">No se puede reanudar con este APK o dispositivo. Guarda el informe anterior antes de volver a empezar.</string>
+    <string name="b1_show_steps">Ver pasos de procesamiento</string>
+    <string name="b1_hide_steps">Ocultar pasos de procesamiento</string>
+    <string name="b1_input">Preparar entrada</string>
+    <string name="b1_process">Procesamiento total</string>
+    <string name="b1_interpolate">Interpolación</string>
+    <string name="b1_border">Bordes</string>
+    <string name="b1_resample">Remuestreo</string>
+    <string name="b1_store">Guardar en caché</string>
+    <string name="b1_finish">Posprocesamiento</string>
+    <string name="b1_copy">Copiar</string>
+    <string name="b1_controls">Controles (ms)</string>
+    <string name="b1_build_controls">Generar</string>
+    <string name="b1_read_controls">Leer o analizar</string>
 </resources>

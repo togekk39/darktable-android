@@ -4,7 +4,11 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "dt_mobile.h"
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+#include "imageio/export_timing.h"
+#endif
 static void throw_io(JNIEnv *env, const char *message)
 {
   jclass type = (*env)->FindClass(env, "java/io/IOException");
@@ -135,6 +139,7 @@ JNIEXPORT jbyteArray JNICALL Java_org_example_darktableandroid_nativecore_Native
   uint8_t *rgba = NULL; int width = 0, height = 0;
   dt_mobile_session *session = (dt_mobile_session *)(intptr_t)handle;
   dt_mobile_status status = dt_mobile_render_preview(session, max_width, max_height, &rgba, &width, &height);
+  if((*env)->ExceptionCheck(env)) { dt_mobile_free_buffer(rgba); return NULL; }
   if(status != DT_MOBILE_OK) { throw_io(env, dt_mobile_last_error(session)); return NULL; }
   if(!rgba || width <= 0 || height <= 0 || width > max_width || height > max_height)
   { dt_mobile_free_buffer(rgba); throw_io(env, "native preview dimensions are invalid"); return NULL; }
@@ -160,6 +165,40 @@ static jstring metadata(JNIEnv *env, jlong handle, int formats)
 }
 JNIEXPORT jstring JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_listModules(JNIEnv *env, jobject self, jlong handle)
 { (void)self; return metadata(env, handle, 0); }
+
+static jlong monotonic_ns(void)
+{
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (jlong)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+// the editor compares UTF-8 bytes before decoding a new control snapshot
+JNIEXPORT jbyteArray JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_moduleBytes(
+    JNIEnv *env, jobject self, jlong handle, jlongArray timings)
+{
+  (void)self;
+  if(!handle || (timings && (*env)->GetArrayLength(env, timings) < 2))
+  { throw_io(env, "invalid module request"); return NULL; }
+  dt_mobile_session *session = (dt_mobile_session *)(intptr_t)handle;
+  char *json = NULL;
+  const jlong start = timings ? monotonic_ns() : 0;
+  const dt_mobile_status status = dt_mobile_modules(session, &json);
+  if(status != DT_MOBILE_OK) { dt_mobile_free_buffer(json); throw_status(env, session, status); return NULL; }
+  const size_t length = json ? strlen(json) : 0;
+  if(!length || length > INT_MAX)
+  { dt_mobile_free_buffer(json); throw_io(env, "invalid module data"); return NULL; }
+  const jlong generated = timings ? monotonic_ns() : 0;
+  jbyteArray bytes = (*env)->NewByteArray(env, (jsize)length);
+  if(bytes) (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)length, (const jbyte *)json);
+  dt_mobile_free_buffer(json);
+  if(timings && bytes && !(*env)->ExceptionCheck(env))
+  {
+    const jlong result[] = { generated - start, monotonic_ns() - generated };
+    (*env)->SetLongArrayRegion(env, timings, 0, 2, result);
+  }
+  return bytes;
+}
 JNIEXPORT jstring JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_listExportFormats(JNIEnv *env, jobject self, jlong handle)
 { (void)self; return metadata(env, handle, 1); }
 JNIEXPORT jstring JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_history(JNIEnv *env, jobject self, jlong handle)
@@ -449,8 +488,88 @@ JNIEXPORT void JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_e
   dt_mobile_status status = dt_mobile_export(session, output, type, quality);
   (*env)->ReleaseStringUTFChars(env, format, type);
   (*env)->ReleaseStringUTFChars(env, path, output);
-  throw_status(env, session, status);
+  if(!(*env)->ExceptionCheck(env)) throw_status(env, session, status);
 }
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+typedef struct module_sink
+{
+  JNIEnv *env;
+  jobject receiver;
+  jmethodID record;
+} module_sink;
+
+static void record_module(void *context, const char *op, int instance, int64_t elapsed_us, int reused,
+                          const dt_mobile_module_timing_t *parts)
+{
+  const module_sink *sink = context;
+  JNIEnv *env = sink->env;
+  if((*env)->ExceptionCheck(env)) return;
+  // plugin operation identifiers are ASCII and never contain user labels
+  jstring name = (*env)->NewStringUTF(env, op);
+  if(!name) return;
+  const jlong values[] = {
+    parts->input_us * 1000, parts->process_us * 1000, parts->finish_us * 1000,
+    parts->copy_us * 1000, parts->lookup_us * 1000, parts->interpolate_us * 1000,
+    parts->border_us * 1000, parts->resample_us * 1000, parts->store_us * 1000,
+    parts->calls, parts->bands
+  };
+  const jsize count = sizeof(values) / sizeof(values[0]);
+  jlongArray stages = (*env)->NewLongArray(env, count);
+  if(stages)
+  {
+    (*env)->SetLongArrayRegion(env, stages, 0, count, values);
+    if(!(*env)->ExceptionCheck(env))
+      (*env)->CallVoidMethod(env, sink->receiver, sink->record, name, (jint)instance,
+                             (jlong)(elapsed_us * 1000), (jboolean)reused, stages);
+    (*env)->DeleteLocalRef(env, stages);
+  }
+  (*env)->DeleteLocalRef(env, name);
+}
+
+static int init_module_sink(module_sink *sink)
+{
+  JNIEnv *env = sink->env;
+  if(!sink->receiver) { throw_io(env, "module timing collector is required"); return 0; }
+  jclass type = (*env)->GetObjectClass(env, sink->receiver);
+  if(!type) return 0;
+  sink->record = (*env)->GetMethodID(env, type, "record", "(Ljava/lang/String;IJZ[J)V");
+  (*env)->DeleteLocalRef(env, type);
+  return sink->record != NULL;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_org_example_darktableandroid_BenchmarkExport_renderPreview(
+    JNIEnv *env, jobject self, jlong handle, jint width, jint height, jintArray dimensions, jobject modules)
+{
+  module_sink sink = { env, modules, NULL };
+  if(!init_module_sink(&sink)) return NULL;
+  dt_mobile_export_timing_t record = { .module = record_module, .context = &sink };
+  dt_mobile_export_timing_t *previous = dt_mobile_set_export_timing(&record);
+  jbyteArray result = Java_org_example_darktableandroid_nativecore_NativeCore_renderPreview(
+      env, self, handle, width, height, dimensions);
+  dt_mobile_set_export_timing(previous);
+  return result;
+}
+
+JNIEXPORT jlongArray JNICALL Java_org_example_darktableandroid_BenchmarkExport_exportImage(
+    JNIEnv *env, jobject self, jlong handle, jstring path, jstring format, jint quality, jobject modules)
+{
+  module_sink sink = { env, modules, NULL };
+  if(!init_module_sink(&sink)) return NULL;
+  dt_mobile_export_timing_t record = { .module = record_module, .context = &sink };
+  dt_mobile_export_timing_t *previous = dt_mobile_set_export_timing(&record);
+  Java_org_example_darktableandroid_nativecore_NativeCore_exportImage(env, self, handle, path, format, quality);
+  dt_mobile_set_export_timing(previous);
+  if((*env)->ExceptionCheck(env)) return NULL;
+  const jlong values[] = { record.pipeline_us * 1000, record.pack_us * 1000,
+                           record.png_us * 1000, record.write_us * 1000,
+                           record.packed, record.png_workers };
+  const jsize count = sizeof(values) / sizeof(values[0]);
+  jlongArray result = (*env)->NewLongArray(env, count);
+  if(result) (*env)->SetLongArrayRegion(env, result, 0, count, values);
+  return result;
+}
+#endif
+
 JNIEXPORT void JNICALL Java_org_example_darktableandroid_nativecore_NativeCore_exportWithSettings(JNIEnv *env, jobject self,
     jlong handle, jstring path, jstring format, jintArray values)
 {

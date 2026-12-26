@@ -1,20 +1,29 @@
 --- a/src/iop/demosaic.c
 +++ b/src/iop/demosaic.c
-@@ -38,4 +38,5 @@
+@@ -38,4 +38,6 @@
  #include "imageio/imageio_rawspeed.h" // for dt_rawspeed_crop_dcraw_filters
  #include "develop/tiling.h"
 +#include "imageio/xtrans_preview.h"
++#include "imageio/export_timing.h"
  #include "gui/accelerators.h"
  #include "gui/gtk.h"
-@@ -337,4 +338,5 @@
+@@ -337,4 +339,5 @@
  #include "iop/demosaicing/vng.c"
  #include "iop/demosaicing/xtrans.c"
 +#include "mobile/adapters/iop/xtrans_preview.inc"
  #include "iop/demosaicing/passthrough.c"
  #include "iop/demosaicing/ppg.c"
-@@ -982,4 +984,35 @@
+@@ -982,4 +985,43 @@
        num_tiles, tile_height, overlap);
  
++  if(direct && is_xtrans && !true_monochrome && !is_4bayer && !run_fast
++     && no_masking && !dual && !do_capture && !pipe->want_detail_mask && !_gain_map(self, piece)
++     && d->color_smoothing == DT_DEMOSAIC_SMOOTH_OFF
++     && (method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
++     && _mobile_xtrans_direct(piece, in, o, width, height, xtrans, filters,
++                              method == DT_IOP_DEMOSAIC_MARKESTEIJN_3 ? 3 : 1,
++                              tiling ? valid_rows : 0, tiling ? overlap : 0))
++    return;
 +  dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
 +  dt_mobile_xtrans_key_t key = { 0 };
 +  if(cache && is_xtrans && !true_monochrome && !is_4bayer && !direct && !run_fast && no_masking
@@ -37,7 +46,7 @@
 +    if(d->color_smoothing == DT_DEMOSAIC_SMOOTH_OFF
 +       && _mobile_xtrans_bands(&key, in, o, filters))
 +    {
-+      dt_mobile_xtrans_store(cache, &key, o);
++      _mobile_store_preview(cache, &key, o);
 +      return;
 +    }
 +  }
@@ -48,19 +57,43 @@
 +  }
    float *out = direct ? (float *)o : dt_iop_image_alloc(width, height, 4);
    if(!out)
-@@ -1073,5 +1106,8 @@
+@@ -1059,4 +1101,7 @@
+       float *t_in = in + width * first_in * ch;
+ 
++      dt_mobile_module_timing_t *tile_parts = dt_mobile_module_timing();
++      const gint64 tile_start = tile_parts ? g_get_monotonic_time() : 0;
++      const int previous_bands = tile_parts ? tile_parts->bands : 0;
+       if(demosaic_mask)
+         demosaic_box3(t_out, t_in, width, t_rows, filters, xtrans);
+@@ -1073,5 +1118,8 @@
            xtrans_fdc_interpolate(t_out, t_in, width, t_rows, xtrans, exif_iso);
          else if(method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
 -          xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters);
 +        {
-+          if(!xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters, 0, t_rows))
++          if(!xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters, 0, t_rows, NULL, 0))
 +            cache = NULL;
 +        }
          else
            vng_interpolate(t_out, t_in, width, t_rows, filters, xtrans, FALSE);
-@@ -1129,4 +1165,5 @@
+@@ -1098,4 +1146,10 @@
+       }
+ 
++      // Markesteijn records interpolation and borders separately
++      if(tile_parts && tile_parts->bands == previous_bands)
++      {
++        tile_parts->interpolate_us += g_get_monotonic_time() - tile_start;
++        tile_parts->bands++;
++      }
+       if(do_capture)
+         _capture_sharpen(self, piece, t_in, t_out, width, t_rows, roi_in->x, roi_in->y + first_in, show_capture, show_sigma, xtrans, filters);
+@@ -1127,6 +1181,10 @@
+   if(!direct)
+   {
++    dt_mobile_module_timing_t *parts = dt_mobile_module_timing();
++    const gint64 start = parts ? g_get_monotonic_time() : 0;
      dt_iop_clip_and_zoom_roi((float *)o, out, roi_out, roi_in);
++    if(parts) parts->resample_us += g_get_monotonic_time() - start;
      dt_free_align(out);
-+    if(cache) dt_mobile_xtrans_store(cache, &key, o);
++    if(cache) _mobile_store_preview(cache, &key, o);
    }
  }

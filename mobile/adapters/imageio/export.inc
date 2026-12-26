@@ -1,4 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+static _Thread_local dt_mobile_export_timing_t *mobile_export_timing;
+
+dt_mobile_export_timing_t *dt_mobile_set_export_timing(dt_mobile_export_timing_t *next)
+{
+  dt_mobile_export_timing_t *previous = mobile_export_timing;
+  mobile_export_timing = next;
+  return previous;
+}
+
+dt_mobile_export_timing_t *dt_mobile_current_export_timing(void)
+{
+  return mobile_export_timing;
+}
+
 gboolean dt_imageio_export_with_flags(const dt_imgid_t imgid, const char *filename,
                                       dt_imageio_module_format_t *format,
                                       dt_imageio_module_data_t *format_params,

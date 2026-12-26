@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -211,13 +216,70 @@ private fun BenchmarkResult(name: String, data: JSONObject, quick: Boolean) {
                         "%.1f".format(metric.getLong("p95") / divisor))
                 }
             }
+            if(quick) ModuleBreakdown(data)
         }
     }
 }
 
 @Composable
-private fun MetricRow(label: String, value: String, tail: String?) {
-    Row(Modifier.fillMaxWidth()) {
+private fun ModuleBreakdown(data: JSONObject) {
+    val actions = data.optJSONObject("previewStages")
+    val first = actions?.optJSONObject("firstPreview")
+    val output = data.optJSONObject("exportStages")
+    val preview = remember(data) { moduleDurations(first) }
+    val export = remember(data) { moduleDurations(output) }
+    if(preview.isEmpty() && export.isEmpty()) return
+    var expanded by remember(data) { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if(expanded) R.string.b1_hide_modules else R.string.b1_show_modules))
+    }
+    if(expanded) {
+        MetricRow(stringResource(R.string.b1_times), stringResource(R.string.b1_preview), stringResource(R.string.b1_export))
+        HorizontalDivider()
+        fun ms(ns: Long?) = ns?.let { "%.1f".format(it / 1e6) } ?: "-"
+        var selected by remember(data) { mutableStateOf<String?>("demosaic") }
+        val details = remember(data) { moduleDurations(first, "processNs").keys + moduleDurations(output, "processNs").keys }
+        for(op in preview.keys + export.keys) {
+            if(op !in details) {
+                MetricRow(op, ms(preview[op]), ms(export[op]))
+                continue
+            }
+            val open = selected == op
+            val label = stringResource(if(open) R.string.b1_hide_steps else R.string.b1_show_steps)
+            MetricRow((if(open) "− " else "+ ") + op, ms(preview[op]), ms(export[op]),
+                Modifier.clickable(role = Role.Button, onClickLabel = label) {
+                    selected = if(open) null else op
+                }.padding(vertical = 10.dp))
+            if(open) {
+                for((key, title) in listOf("inputNs" to R.string.b1_input, "processNs" to R.string.b1_process,
+                    "interpolateNs" to R.string.b1_interpolate, "borderNs" to R.string.b1_border,
+                    "resampleNs" to R.string.b1_resample, "storeNs" to R.string.b1_store,
+                    "finishNs" to R.string.b1_finish, "copyNs" to R.string.b1_copy)) {
+                    val a = moduleDurations(first, key)[op]
+                    val b = moduleDurations(output, key)[op]
+                    if((a ?: 0) == 0L && (b ?: 0) == 0L) continue
+                    val nested = key in listOf("interpolateNs", "borderNs", "resampleNs", "storeNs")
+                    MetricRow(stringResource(title), ms(a), ms(b), Modifier.padding(start = if(nested) 26.dp else 12.dp))
+                }
+                HorizontalDivider()
+            }
+        }
+        val undo = actions?.optJSONObject("undo")
+        val redo = actions?.optJSONObject("redo")
+        if(undo?.has("controlsBuildNs") == true && redo?.has("controlsBuildNs") == true) {
+            HorizontalDivider()
+            MetricRow(stringResource(R.string.b1_controls), stringResource(R.string.undo), stringResource(R.string.redo))
+            for((key, title) in listOf("controlsBuildNs" to R.string.b1_build_controls,
+                "controlsCopyNs" to R.string.b1_copy, "controlsReadNs" to R.string.b1_read_controls)) {
+                MetricRow(stringResource(title), ms(undo.getLong(key)), ms(redo.getLong(key)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricRow(label: String, value: String, tail: String?, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth()) {
         Text(label, Modifier.weight(1.6f), style = MaterialTheme.typography.bodyMedium)
         Text(value, Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
         if(tail != null) Text(tail, Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)

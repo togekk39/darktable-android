@@ -9,6 +9,7 @@ object NativeCore {
     external fun lastError(handle: Long): String
     external fun renderPreview(handle: Long, maxWidth: Int, maxHeight: Int, dimensions: IntArray): ByteArray
     external fun listModules(handle: Long): String
+    external fun moduleBytes(handle: Long, timings: LongArray?): ByteArray
     external fun history(handle: Long): String
     external fun undo(handle: Long)
     external fun redo(handle: Long)

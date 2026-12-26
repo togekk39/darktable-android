@@ -1,26 +1,71 @@
 --- a/src/develop/pixelpipe_hb.c
 +++ b/src/develop/pixelpipe_hb.c
-@@ -331,6 +331,8 @@
-   pipe->bcache_data = NULL;
+@@ -18,4 +18,5 @@
+ 
+ #include "common/color_picker.h"
++#include "imageio/export_timing.h"
+ #include "common/colorspaces.h"
+ #include "common/histogram.h"
+@@ -332,4 +333,7 @@
    pipe->bcache_size = 0;
    pipe->bcache_hash = DT_INVALID_HASH;
 +  pipe->toneequal_sample = NULL;
 +  pipe->xtrans_preview = NULL;
++  pipe->mobile_raw_export = FALSE;
    memset(pipe->mask_distort_buf, 0, sizeof(pipe->mask_distort_buf));
    memset(pipe->mask_distort_buf_size, 0, sizeof(pipe->mask_distort_buf_size));
-   pipe->mask_cache_size = 0;
-@@ -2319,4 +2321,6 @@
-       || (pipe->changed != DT_DEV_PIPE_UNCHANGED && pipe->changed != DT_DEV_PIPE_ZOOMED);
- }
-+
-+#include "mobile/adapters/develop/xtrans_preview.inc"
+@@ -1783,4 +1787,6 @@
+                                           const int position)
+ {
++  dt_mobile_module_timing_t *parts = dt_mobile_module_timing();
++  const gint64 input_start = parts ? g_get_monotonic_time() : 0;
+   /*  The data buffers **must always have** an alignment to DT_CACHELINE_BYTES.
+       Any not aligned buffer means there is a major architecture problem within
+@@ -1874,4 +1880,10 @@
+     : FALSE;
  
++  const gint64 process_start = parts ? g_get_monotonic_time() : 0;
++  if(parts)
++  {
++    parts->calls++;
++    parts->input_us += process_start - input_start;
++  }
+   if(!fitting && _piece_may_tile(piece))
+   {
+@@ -1945,4 +1957,6 @@
+   }
+ 
++  const gint64 finish_start = parts ? g_get_monotonic_time() : 0;
++  if(parts) parts->process_us += finish_start - process_start;
+   if(_module_pipe_stop(pipe, module, *output) != DT_DEV_PIXELPIPE_STOP_NO)
+   {
+@@ -2035,4 +2049,5 @@
+     tmp = NULL;
+   }
++  if(parts) parts->finish_us += g_get_monotonic_time() - finish_start;
+   return FALSE;
+ }
+@@ -2320,4 +2335,7 @@
+ }
+ 
++#include "mobile/adapters/develop/xtrans_preview.inc"
++#include "mobile/adapters/develop/xtrans_export.inc"
++
  // recursive helper for process, returns TRUE in case of unfinished work or error
-@@ -2593,4 +2597,17 @@
+ static gboolean _dev_pixelpipe_process_rec(dt_dev_pixelpipe_t *pipe,
+@@ -2436,4 +2454,5 @@
+                                        output, out_format, NULL, FALSE))
+     {
++      if(!*output) return TRUE;
+       if(roi_in.scale == 1.0f)
+       {
+@@ -2593,4 +2612,22 @@
    piece->processed_roi_out = *roi_out;
  
-+  if(pipe->xtrans_preview && dt_iop_module_is(module, "demosaic")
-+     && _mobile_xtrans_reuse(pipe, piece))
++  dt_mobile_export_timing_t *timing = dt_mobile_current_export_timing();
++  const gboolean probe = pipe->xtrans_preview && dt_iop_module_is(module, "demosaic");
++  const gint64 lookup_start = timing && probe ? g_get_monotonic_time() : 0;
++  if(probe && _mobile_xtrans_reuse(pipe, piece))
 +  {
 +    const dt_mobile_xtrans_cache_t *cache = pipe->xtrans_preview;
 +    const size_t bytes = dt_mobile_xtrans_bytes(roi_out);
@@ -29,14 +74,50 @@
 +    **out_format = piece->dsc_out = pipe->dsc = cache->descriptor;
 +    memcpy(*output, cache->pixels, bytes);
 +    dt_print(DT_DEBUG_PERF, "[dev_pixelpipe] reused X-Trans preview");
++    if(timing) timing->current.lookup_us = g_get_monotonic_time() - lookup_start;
++    _mobile_module_elapsed(timing, module, lookup_start, TRUE);
 +    return FALSE;
 +  }
++  const gint64 lookup_us = timing && probe ? g_get_monotonic_time() - lookup_start : 0;
 +
    if(_dev_pixelpipe_process_rec(pipe, dev, &input, &cl_mem_input, &input_format, &roi_in,
                                  g_list_previous(modules),
-@@ -3572,4 +3589,7 @@
+@@ -2598,4 +2635,6 @@
+     return TRUE;
+ 
++  if(timing) timing->current.lookup_us = lookup_us;
++  const gint64 module_start = timing ? g_get_monotonic_time() - lookup_us : 0;
+   /*  finally we don't recurse any longer but process modules in correct iop_order.
+ 
+@@ -2640,7 +2679,24 @@
+                                 && !memcmp(&roi_in, roi_out, sizeof(struct dt_iop_roi_t));
+ 
++  if(pipe->mobile_raw_export && !cl_mem_input)
++  {
++    const int rows = _mobile_export_rows(piece, input, input_format, &roi_in, roi_out);
++    if(rows)
++    {
++      if(_mobile_process_bands(piece, dev, input, input_format, rows, pos))
++        return TRUE;
++      *output = input;
++      *out_format = input_format;
++      **out_format = piece->dsc_out = pipe->dsc;
++      pipe->cache.hash[pipe->cache.calls & 1] = hash;
++      _mobile_module_elapsed(timing, module, module_start, FALSE);
++      return FALSE;
++    }
++  }
++
+   // reserve new cache line for output
+   dt_dev_pixelpipe_cache_get(pipe, hash, bufsize,
+                              output, out_format, module, important_out && !visualize_mask);
++  if(!*output) return TRUE;
+ 
+   dt_times_t start;
+@@ -3572,4 +3628,8 @@
    // in case we get this buffer from the cache in the future, cache some stuff:
    **out_format = piece->dsc_out = pipe->dsc;
++  _mobile_module_elapsed(timing, module, module_start, FALSE);
 +  if(pipe->xtrans_preview && pipe->xtrans_preview->from_sensor
 +     && dt_iop_module_is(module, "demosaic"))
 +    pipe->xtrans_preview->descriptor = pipe->dsc;

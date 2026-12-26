@@ -17,20 +17,23 @@
      return;
    }
 +  _wb_preset_strings = g_ptr_array_new_with_free_func(g_free);
-@@ -197,3 +201,3 @@
+@@ -146,1 +150,2 @@
+   if(!preset_file) return;
++  if(!alternative && _load_bundled_wb(filename)) return;
+@@ -197,3 +202,3 @@
      wb_presets[wb_presets_count].make =
 -      g_strdup(json_reader_get_string_value(reader));
 +      _own_wb_string(g_strdup(json_reader_get_string_value(reader)));
      json_reader_end_member(reader);
-@@ -219,2 +223,2 @@
+@@ -219,2 +224,2 @@
        wb_presets[wb_presets_count].model =
 -        g_strdup(json_reader_get_string_value(reader));
 +        _own_wb_string(g_strdup(json_reader_get_string_value(reader)));
-@@ -233,3 +237,2 @@
+@@ -233,3 +238,2 @@
          // we point to the same make/model string, save some memory
 -        // this is ok as we never deallocate this struct.
          if(wb_presets[wb_presets_count].make == NULL)
-@@ -245,3 +248,3 @@
+@@ -245,3 +249,3 @@
          wb_presets[wb_presets_count].name =
 -          g_utf8_strdown(json_reader_get_string_value(reader), -1);
 +          _own_wb_string(g_utf8_strdown(json_reader_get_string_value(reader), -1));
