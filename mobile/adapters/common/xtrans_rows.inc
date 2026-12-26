@@ -88,17 +88,35 @@ static gboolean _mobile_xtrans_rows(dt_aligned_pixel_t **lines, dt_aligned_pixel
     for(int x = 0; x < width; x++)
     {
       dt_aligned_pixel_t pixel = { 0.0f };
-      if(starts[x] >= 0)
+      // interleave two independent sums with matching footprints.
+      // Keep the original tap order and the indexed path for edges
+      const int n = lengths[x];
+      if(x + 1 < width && n == lengths[x+1] && starts[x] >= 0 && starts[x+1] >= 0)
       {
         const float *src = in + (size_t)starts[x] * 4;
-        for(int i = 0; i < lengths[x]; i++, src += 4)
-          for_each_channel(c, aligned(src,pixel:16))
-            pixel[c] += src[c] * kernel[offset + i];
+        const float *next = in + (size_t)starts[x+1] * 4;
+        const float *weights = kernel + offset;
+        dt_aligned_pixel_t right = { 0.0f };
+        for(int i = 0; i < n; i++)
+        {
+          dt_aligned_pixel_t a, b;
+          copy_pixel(a, src + (size_t)i * 4);
+          copy_pixel(b, next + (size_t)i * 4);
+          for_each_channel(c, aligned(a,b,pixel,right:16))
+          {
+            pixel[c] += a[c] * weights[i];
+            right[c] += b[c] * weights[i+n];
+          }
+        }
+        copy_pixel(lines[k][x], pixel);
+        x++;
+        copy_pixel(lines[k][x], right);
+        offset += 2 * n;
+        continue;
       }
-      else
-        _mobile_horizontal_sample(pixel, in, index + offset, kernel + offset, lengths[x]);
+      _mobile_horizontal_sample(pixel, in, index + offset, kernel + offset, n);
       copy_pixel(lines[k][x], pixel);
-      offset += lengths[x];
+      offset += n;
     }
     tags[slot] = y + 1;
   }
