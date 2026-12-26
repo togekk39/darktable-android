@@ -193,8 +193,8 @@ static inline int dt_mobile_parameter_allowed(const char *operation, const char 
   /* Scalars and fixed-array components require exact reviewed identities and
    * storage types. Structural counts and arbitrary nested fields stay private. */
   if(!operation || !parameter) return 0;
-  if(dt_mobile_array_parameter_allowed(operation, parameter, type)
-     || dt_mobile_extended_parameter_allowed(operation, parameter, type)) return 1;
+  if(strchr(parameter, '[')) return dt_mobile_array_parameter_allowed(operation, parameter, type);
+  if(dt_mobile_extended_parameter_allowed(operation, parameter, type)) return 1;
   for(size_t k = 0; k < sizeof(approved) / sizeof(approved[0]); k++)
     if(type == approved[k].type && !strcmp(operation, approved[k].operation)
        && !strcmp(parameter, approved[k].parameter)) return 1;

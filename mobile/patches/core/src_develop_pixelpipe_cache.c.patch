@@ -1,6 +1,17 @@
 --- a/src/develop/pixelpipe_cache.c
 +++ b/src/develop/pixelpipe_cache.c
-@@ -496,4 +496,11 @@
+@@ -333,5 +333,8 @@
+   const int cline = _get_cacheline(pipe);
+ 
+-  if(((cache->entries == DT_PIPECACHE_MIN) && (cache->size[cline] < size))
++  // after downsampling, let the preview release its full-size raw buffers
++  const gboolean shrink = pipe->xtrans_preview && pipe->image.buf_dsc.filters == 9u
++                          && cache->size[cline] > size;
++  if(((cache->entries == DT_PIPECACHE_MIN) && (shrink || cache->size[cline] < size))
+      || ((cache->entries > DT_PIPECACHE_MIN) && (cache->size[cline] != size)))
+   {
+@@ -495,7 +498,14 @@
+ 
    cache->max_allmem = MAX(cache->max_allmem, cache->allmem);
 -  // we have pixelpipes like export & thumbnail that just use
 -  // alternating buffers so no cleanup
@@ -15,3 +26,5 @@
 +          _free_cacheline(cache, k);
 +    return;
 +  }
+ 
+   // We always free cachelines marked as not valid

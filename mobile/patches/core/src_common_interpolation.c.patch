@@ -80,17 +80,23 @@
 +
    dt_get_perf_times(&mid);
  
-@@ -1097,4 +1127,9 @@
+@@ -1097,4 +1127,15 @@
      const int vl = vlength[vlidx++]; // V(ertical) L(ength)
  
 +    dt_aligned_pixel_t *lines[MOBILE_XTRANS_TAPS];
 +    const gboolean cached = tags && _mobile_xtrans_rows(lines, dt_get_perthread(rows, row_stride),
 +      tags + (size_t)dt_get_thread_num() * vtaps, vtaps, in, in_stride_floats,
 +      vindex + viidx, vl, roi_out->width, hlength, hindex, hkernel);
++    if(cached && buffer)
++    {
++      _mobile_xtrans_reduce(out + oy * out_stride_floats, lines, vkernel + vkidx,
++                            roi_out->width, vl, vtaps);
++      continue;
++    }
 +
      // Process each output column
      for(size_t ox = 0; ox < (size_t)roi_out->width; ox++)
-@@ -1106,19 +1141,10 @@
+@@ -1106,19 +1147,10 @@
        for(size_t iy = 0; iy < vl; iy++)
        {
 -        // This is our input line
@@ -116,26 +122,26 @@
 +                                    hindex + hkidx, hkernel + hkidx, hl);
  
          const float vtap = vkernel[vkidx++];
-@@ -1134,6 +1160,4 @@
+@@ -1134,6 +1166,4 @@
          }
  
 -        // Reset horizontal resampling context
 -        hkidx -= hl;
        }
        if(buffer)
-@@ -1154,5 +1178,4 @@
+@@ -1154,5 +1184,4 @@
        copy_pixel_nontemporal(out + baseidx, buffer ? buffer[0] : vs);
        // Reset vertical resampling context
 -      viidx -= vl;
        vkidx -= vl;
  
-@@ -1162,4 +1185,5 @@
+@@ -1162,4 +1191,5 @@
    }
    dt_omploop_sfence();
 +  done = TRUE;
  
  exit:
-@@ -1170,5 +1194,26 @@
+@@ -1170,5 +1200,26 @@
    dt_free_align(vlength);
    dt_free_align(scratch);
 +  dt_free_align(rows);
@@ -162,14 +168,14 @@
 +                   in, &key->input, 0, dst_first, first_row, past_row);
  }
  
-@@ -1182,5 +1227,5 @@
+@@ -1182,5 +1233,5 @@
                                 const dt_iop_roi_t *const roi_in)
  {
 -  _resample(itor, out, roi_out, in, roi_in, MAX(0, roi_out->x), MAX(0, roi_out->y));
 +  _resample(itor, out, roi_out, in, roi_in, MAX(0, roi_out->x), MAX(0, roi_out->y), 0, roi_in->height);
  }
  
-@@ -1219,5 +1264,5 @@
+@@ -1219,5 +1270,5 @@
    _resample(itor, out, &oroi, in, &iroi,
              roi_out->x - roi_in->x * roi_out->scale,
 -            roi_out->y - roi_in->y * roi_out->scale);

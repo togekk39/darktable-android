@@ -3,15 +3,25 @@
 
 ## Unreleased
 
-- Fujifilm X-Trans RAF previews can open faster and update faster
-  when adjusting exposure. Undo and Redo can reuse the last preview
-  for simple edits.
+- Opening a RAW photo takes less time with the bundled white balance
+  presets. Fujifilm X-Trans RAF previews and full-size exports use less
+  memory. The editor can reuse crop dimensions from the first preview,
+  and 8-bit PNG exports can reuse the finished image buffer.
+
+- Undo and Redo can reuse unchanged editing controls and the last
+  preview for simple edits. X-Trans previews reuse working memory
+  across image bands. Full-size exports distribute color processing
+  across CPU cores in smaller batches.
 
 - Development builds can run a RAW performance test from the empty editor
   and save the results as `b1.json` without a computer. The quick check
   processes three samples once each. Tests stop on heat or memory warnings
   and can resume completed work on the same build. The first run downloads
-  a 31 MB test image from GitHub.
+  a 31 MB test image from GitHub. Diagnostic results now show how much
+  time each export spends processing pixels, encoding PNG and saving
+  the file. Expand a quick check to compare processing time per module
+  for the first preview and export. The saved report also includes
+  module times and preview reuse for exposure changes, Undo and Redo.
 
 - Scaled previews of Fujifilm X-Trans RAF photos can use less memory
   with Markesteijn demosaicing. The editor can reuse the processed

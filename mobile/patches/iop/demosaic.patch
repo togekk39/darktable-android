@@ -53,7 +53,7 @@
          else if(method == DT_IOP_DEMOSAIC_MARKESTEIJN || method == DT_IOP_DEMOSAIC_MARKESTEIJN_3)
 -          xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters);
 +        {
-+          if(!xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters, 0, t_rows))
++          if(!xtrans_markesteijn_interpolate(t_out, t_in, width, t_rows, xtrans, passes, filters, 0, t_rows, NULL, 0))
 +            cache = NULL;
 +        }
          else

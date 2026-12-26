@@ -24,6 +24,8 @@
     <string name="b1_save_error">无法保存报告，请选择其他位置。</string>
     <string name="b1_result">%1$s · %2$d 组</string>
     <string name="b1_times">时间 (ms)</string>
+    <string name="b1_show_modules">显示各模块耗时</string>
+    <string name="b1_hide_modules">收起各模块耗时</string>
     <string name="b1_preview">首次预览</string>
     <string name="b1_exposure">曝光 +1 EV</string>
     <string name="b1_export">导出 PNG</string>

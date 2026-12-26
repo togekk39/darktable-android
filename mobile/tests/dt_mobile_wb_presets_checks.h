@@ -4,8 +4,38 @@
 
 #include "dt_mobile_whitebalance_checks.h"
 #include "common/wb_presets.h"
+#include "common/whitebalance.h"
 #include "develop/develop.h"
 #include <limits.h>
+
+static void mobile_wb_catalog_digest(guchar digest[32])
+{
+  GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
+  for(int k = 0; k < dt_wb_presets_count(); k++)
+  {
+    const dt_wb_data *row = dt_wb_preset(k);
+    g_checksum_update(sum, (const guchar *)row->make, strlen(row->make) + 1);
+    g_checksum_update(sum, (const guchar *)row->model, strlen(row->model) + 1);
+    g_checksum_update(sum, (const guchar *)row->name, strlen(row->name) + 1);
+    g_checksum_update(sum, (const guchar *)&row->tuning, sizeof(row->tuning));
+    g_checksum_update(sum, (const guchar *)row->channels, sizeof(row->channels));
+  }
+  gsize size = 32;
+  g_checksum_get_digest(sum, digest, &size);
+  g_checksum_free(sum);
+}
+
+// an explicit filename uses the original reader even for the bundled catalog
+static gboolean mobile_wb_catalog_matches_json(const char *directory, const guchar expected[32])
+{
+  char *filename = g_build_filename(directory, "wb_presets.json", NULL);
+  dt_wb_presets_init(filename);
+  g_free(filename);
+  guchar actual[32];
+  mobile_wb_catalog_digest(actual);
+  dt_mobile_wb_presets_cleanup();
+  return !memcmp(actual, expected, sizeof(actual));
+}
 
 /* This fixture supplies camera metadata to the installed original module. It
  * verifies catalog/parameter behavior; it does not claim to decode a RAW file. */

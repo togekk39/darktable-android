@@ -8,6 +8,7 @@ import android.os.Debug
 import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
+import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import java.io.File
 import java.nio.ByteBuffer
@@ -21,11 +22,62 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
+
+internal object BenchmarkExport {
+    external fun exportImage(handle: Long, path: String, format: String, quality: Int, modules: ModuleTimings): LongArray
+    external fun renderPreview(handle: Long, width: Int, height: Int, dimensions: IntArray, modules: ModuleTimings): ByteArray
+}
+
+// JNI calls record on the dispatching thread after each completed module.
+// Build the JSON after the measured draw, keeping repeated operations in order.
+@Keep
+internal class ModuleTimings {
+    private class Entry(val op: String, val instance: Int, val ns: Long, val reused: Boolean)
+    private val rows = ArrayList<Entry>()
+
+    fun record(op: String, instance: Int, ns: Long, reused: Boolean) {
+        rows.add(Entry(op, instance, ns, reused))
+    }
+
+    fun report() = JSONArray().apply {
+        for(row in rows) put(JSONObject().put("op", row.op).put("instance", row.instance)
+            .put("elapsedNs", row.ns).put("reused", row.reused))
+    }
+
+    fun previewReport(trace: PreviewMeasurement) = JSONObject().apply {
+        for((key, value) in trace.durations) put(key, value)
+        put("previewReused", !trace.rendered)
+        put("modules", report())
+    }
+}
+
+internal fun moduleDurations(stage: JSONObject?): Map<String, Long> {
+    val rows = stage?.optJSONArray("modules") ?: return emptyMap()
+    val result = linkedMapOf<String, Long>()
+    for(i in 0 until rows.length()) {
+        val row = rows.getJSONObject(i)
+        val instance = row.getInt("instance")
+        val id = row.getString("op") + if(instance == 0) "" else "@$instance"
+        result[id] = (result[id] ?: 0L) + row.getLong("elapsedNs")
+    }
+    return result
+}
+
+internal fun ExportMeasurement.report(bytes: Long): JSONObject {
+    check(stages.size == 6 && stages.all { it >= 0 } && stages[4] <= 1 && stages[5] > 0)
+    return JSONObject().put("nativeNs", nativeNs).put("pipelineNs", stages[0])
+        .put("packNs", stages[1]).put("pngEncodeNs", stages[2]).put("tempWriteNs", stages[3])
+        .put("packedInPlace", stages[4] == 1L).put("pngWorkers", stages[5])
+        .put("publishNs", publishNs).put("outputBytes", bytes)
+}
 
 internal class EditorBenchmark(
     private val context: Context,
     private val editor: EditorViewModel,
+    // the external instrumentation runner requires its original metric set
+    private val profilePipeline: Boolean = false,
 ) {
     private lateinit var metrics: JSONObject
     private var onDraw: ((EditorState) -> Unit)? = null
@@ -70,36 +122,58 @@ internal class EditorBenchmark(
         fun uri(file: File) = FileProvider.getUriForFile(context, "${context.packageName}.benchmark", file)
         val source = uri(input)
         val target = uri(output)
-        val first = measure("firstPreview", step) { open(source) }
+        val profile = profilePipeline && report.getBoolean("diagnostics")
+        val previews = if(profile) JSONObject() else null
+        val first = measure("firstPreview", step, previews) { open(source) }
         check(first.history?.position == 0 && first.modules.any { it.operation == "demosaic" && it.enabled })
         val exposure = first.modules.single { it.operation == "exposure" }.parameters.single { it.name == "exposure" }
         val baseline = digest(first.preview)
         report.put("previewWidth", first.preview.width).put("previewHeight", first.preview.height)
             .put("baseline", baseline).put("exposure", exposure.value)
             .put("modules", digest(first.modules.filter { it.enabled }.joinToString(",") { it.operation }.toByteArray()))
-        val edited = measure("exposure", step) { setParameter("exposure", "exposure", exposure.value + 1.0) }
+        val edited = measure("exposure", step, previews) { setParameter("exposure", "exposure", exposure.value + 1.0) }
         check(edited.modules.single { it.operation == "exposure" }.parameters.single { it.name == "exposure" }
             .value.toFloat() == (exposure.value + 1.0).toFloat())
         val changed = digest(edited.preview)
         check(edited.history?.position == 1 && baseline != changed)
         report.put("edited", changed)
-        val undo = measure("undo", step) { undo() }
+        val undo = measure("undo", step, previews) { undo() }
         check(undo.history?.position == 0 && digest(undo.preview) == baseline)
-        val redo = measure("redo", step) { redo() }
+        val redo = measure("redo", step, previews) { redo() }
         check(redo.history?.position == 1 && digest(redo.preview) == changed)
         val png = redo.exportFormats.single { it.id == "png" }
-        val exported = measure("export", step) { export(target, png, 95, redo.sessionId, source) }
+        val modules = if(profile) ModuleTimings() else null
+        val measurement = modules?.let {
+            ExportMeasurement { handle, path, format, quality ->
+                BenchmarkExport.exportImage(handle, path, format, quality, it)
+            }
+        }
+        val exported = measure("export", step) {
+            if(measurement == null) export(target, png, 95, redo.sessionId, source)
+            else export(target, png, 95, redo.sessionId, source, measurement)
+        }
         check(exported.notice == context.getString(R.string.export_complete) && output.length() > 0)
+        if(measurement != null) {
+            metrics.put("previewStages", previews)
+            metrics.put("exportStages", measurement.report(output.length()).put("modules", modules.report()))
+        }
     }
 
     // stop at the draw containing the new state, excluding the pixel checks
-    private suspend fun measure(name: String, step: (String) -> Unit, action: EditorViewModel.() -> Unit): EditorState.Ready =
+    private suspend fun measure(name: String, step: (String) -> Unit, previews: JSONObject? = null,
+                                action: EditorViewModel.() -> Unit): EditorState.Ready =
         withContext(Dispatchers.Main) {
             step(name)
             val drawn = CompletableDeferred<EditorState.Ready>()
+            val modules = if(previews != null) ModuleTimings() else null
+            val trace = modules?.let {
+                PreviewMeasurement { handle, width, height, dimensions ->
+                    BenchmarkExport.renderPreview(handle, width, height, dimensions, it)
+                }
+            }
             val cpu = Process.getElapsedCpuTime()
             val start = SystemClock.elapsedRealtimeNanos()
-            editor.action()
+            if(trace == null) editor.action() else editor.measurePreview(trace, action)
             check(editor.state.value is EditorState.Working)
             onDraw = { frame ->
                 if(frame is EditorState.Ready || frame is EditorState.Failed) {
@@ -112,7 +186,9 @@ internal class EditorBenchmark(
                 }
             }
             try {
-                withTimeout(300_000) { drawn.await() }
+                val result = withTimeout(300_000) { drawn.await() }
+                if(trace != null) previews?.put(name, modules.previewReport(trace))
+                result
             } finally {
                 onDraw = null
             }

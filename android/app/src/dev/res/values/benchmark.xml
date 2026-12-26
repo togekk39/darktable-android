@@ -24,6 +24,8 @@
     <string name="b1_save_error">could not save the report. Try another location</string>
     <string name="b1_result">%1$s · paired trials (%2$d)</string>
     <string name="b1_times">time (ms)</string>
+    <string name="b1_show_modules">show module timings</string>
+    <string name="b1_hide_modules">hide module timings</string>
     <string name="b1_preview">first preview</string>
     <string name="b1_exposure">exposure +1 EV</string>
     <string name="b1_export">export PNG</string>

@@ -10,7 +10,7 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
   const int pad = passes == 1 ? 12 : 17;
   const int border = key->overlap;
   const int rows = border ? key->tile_height - 2 * border
-                          : 12 * (DT_MARKESTEIJN_TS - 2 * pad);
+                          : 6 * (DT_MARKESTEIJN_TS - 2 * pad);
   const float scale = key->output.scale;
   if(height <= rows || !(scale >= 0.125f && scale < 1.0f)) return FALSE;
 
@@ -21,6 +21,14 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
   const size_t stride = (size_t)width * 4;
   float *const band = dt_iop_image_alloc(width, rows + 2 * border + carry, 4);
   if(!band) return FALSE;
+  // the number of directions and workers is fixed across this preview
+  size_t workspace_stride = 0;
+  char *const workspace = _mobile_xtrans_workspace(passes, &workspace_stride);
+  if(!workspace)
+  {
+    dt_free_align(band);
+    return FALSE;
+  }
   int dst = 0;
   for(int first = 0; first < height; first += rows)
   {
@@ -34,12 +42,14 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
       const int start = first - skip;
       const int count = MIN(height, past + border) - start;
       if(!xtrans_markesteijn_interpolate(band + stride * keep, in + (size_t)width * start,
-                                         width, count, key->pattern, passes, filters, 0, count))
+                                         width, count, key->pattern, passes, filters, 0, count,
+                                         workspace, workspace_stride))
         break;
       if(skip) memmove(band + stride * skip, band, stride * keep * sizeof(float));
     }
     else if(!xtrans_markesteijn_interpolate(band + stride * keep, in, width, height,
-                                            key->pattern, passes, filters, first, past))
+                                            key->pattern, passes, filters, first, past,
+                                            workspace, workspace_stride))
       break;
 
     float *const src = band + stride * skip;
@@ -51,6 +61,7 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
     if(dst == key->output.height) break;
     dt_iop_image_copy(band, src + stride * (keep + rows - carry), stride * carry);
   }
+  dt_free_align(workspace);
   dt_free_align(band);
   return dst == key->output.height;
 }

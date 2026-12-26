@@ -3,6 +3,32 @@
 
 enum { MOBILE_XTRANS_TAPS = 64 };
 
+// reduce neighboring pixels together while keeping the exact pairings of
+// the upstream power-of-two reduction, including zero padding at the edges
+static void _mobile_xtrans_reduce(float *out, dt_aligned_pixel_t **lines, const float *kernel,
+                                  const int width, const int count, const int taps)
+{
+  enum { columns = 16 };
+  dt_aligned_pixel_t rows[MOBILE_XTRANS_TAPS][columns];
+  for(int x = 0; x < width; x += columns)
+  {
+    const int n = MIN(width - x, columns);
+    for(int y = 0; y < count; y++)
+      for(int i = 0; i < n; i++)
+        for_each_channel(c)
+          rows[y][i][c] = lines[y][x+i][c] * kernel[y];
+    for(int y = count; y < taps; y++)
+      memset(rows[y], 0, n * sizeof(dt_aligned_pixel_t));
+    for(int step = taps / 2; step; step >>= 1)
+      for(int y = 0; y < step; y++)
+        for(int i = 0; i < n; i++)
+          for_each_channel(c)
+            rows[y][i][c] += rows[y+step][i][c];
+    for(int i = 0; i < n; i++)
+      copy_pixel_nontemporal(out + 4 * (x+i), rows[0][i]);
+  }
+}
+
 static inline void _mobile_horizontal_sample(dt_aligned_pixel_t vhs, const float *in,
                                              const int *index, const float *kernel,
                                              const int count)
