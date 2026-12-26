@@ -1,5 +1,26 @@
 --- a/src/iop/channelmixerrgb.c
 +++ b/src/iop/channelmixerrgb.c
+@@ -756,6 +756,6 @@
+     // correction * delta[c] + uvY[c]
+     const float tmp = fmaf(correction, delta[c], uvY[c]);
+-    uvY[c] = (uvY[c] > D50[c])  ? fmaxf(tmp, D50[c])
+-                                : fminf(tmp, D50[c]);
++    // keep the finite bound second so an unordered comparison selects it
++    uvY[c] = uvY[c] > D50[c] ? MAX(tmp, D50[c]) : MIN(tmp, D50[c]);
+   }
+ 
+@@ -764,9 +764,9 @@
+ 
+   // Clip upon request
+-  if(clip) for(size_t c = 0; c < 2; c++) xyY[c] = fmaxf(xyY[c], 0.0f);
++  if(clip) for(size_t c = 0; c < 2; c++) xyY[c] = MAX(xyY[c], 0.0f);
+ 
+   // Check sanity of y
+   // since we later divide by y, it can't be zero
+-  xyY[1] = fmaxf(xyY[1], NORM_MIN);
++  xyY[1] = MAX(xyY[1], NORM_MIN);
+ 
+   // Check sanity of x and y :
 @@ -911,5 +911,10 @@
    dt_colormatrix_transpose(XYZ_to_RGB_trans, XYZ_to_RGB);
  
@@ -12,7 +33,27 @@
 +  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 16384) num_threads(darktable.num_openmp_threads))
    for(size_t k = 0; k < height * width * 4; k += 4)
    {
-@@ -1017,5 +1022,15 @@
+@@ -918,5 +923,7 @@
+     dt_aligned_pixel_t temp_two;
+ 
+-    dt_vector_max_nan(temp_two, &in[k], min_value);
++    // these bounds are finite. Compare samples first so NaNs select
++    // the floor, including every clip to zero below
++    dt_vector_max(temp_two, &in[k], min_value);
+ 
+     /* WE START IN PIPELINE RGB */
+@@ -985,5 +992,5 @@
+     // for this
+     if(clip)
+-      dt_vector_clipneg_nan(temp_one);
++      dt_vector_clipneg(temp_one);
+     _gamut_mapping(temp_one, gamut, clip, temp_two);
+ 
+@@ -1014,12 +1021,22 @@
+     // Clip in LMS
+     if(clip)
+-      dt_vector_clipneg_nan(temp_one);
++      dt_vector_clipneg(temp_one);
  
      // Apply lightness / saturation adjustment
 -    _luma_chroma(temp_one, saturation, lightness, temp_two, version);
@@ -29,3 +70,22 @@
 +      _luma_chroma(temp_one, saturation, lightness, temp_two, version);
  
      // Clip in LMS
+     if(clip)
+-      dt_vector_clipneg_nan(temp_two);
++      dt_vector_clipneg(temp_two);
+ 
+     // Save
+@@ -1057,5 +1074,5 @@
+       // Clip in XYZ
+       if(clip)
+-        dt_vector_clipneg_nan(temp_one);
++        dt_vector_clipneg(temp_one);
+ 
+       // Convert back to RGB
+@@ -1063,5 +1080,5 @@
+ 
+       if(clip)
+-        dt_vector_clipneg_nan(temp_two);
++        dt_vector_clipneg(temp_two);
+     }
+ 
