@@ -157,20 +157,55 @@ static int _mobile_lens_supported(dt_iop_module_t *self, const dt_iop_lens_param
   return supported;
 }
 
-G_MODULE_EXPORT int dt_iop_mobile_lens_choice_allowed(dt_iop_module_t *self, const char *name, int value)
+// one control list asks for the same body, lens and corrections many
+// times. Keep only the resolved values for this read, never Lensfun pointers
+struct dt_mobile_lens_read_t
 {
-  if(!self || !name || !self->params || !self->default_params || !self->dev) return 0;
-  const dt_iop_lens_params_t p = _mobile_lens_effective(self);
+  dt_iop_module_t *module;
+  dt_iop_lens_params_t params;
+  gboolean camera, matched, ready;
+  int supported;
+};
+
+static dt_mobile_lens_read_t _mobile_lens_read(dt_iop_module_t *self)
+{
+  dt_mobile_lens_read_t read = { self, _mobile_lens_effective(self), FALSE, FALSE, FALSE, 0 };
+  const dt_iop_lens_params_t &p = read.params;
+  if(p.method == DT_IOP_LENS_METHOD_LENSFUN)
+  {
+    dt_pthread_mutex_lock(&darktable.plugin_threadsafe);
+    lfDatabase *db = _mobile_lens_db(self);
+    const lfCamera *camera = _mobile_lens_camera(db, &p);
+    const lfLens *lens = _mobile_lens_profile(db, camera, &p);
+    read.camera = camera != NULL;
+    read.matched = lens && lens->Maker;
+    read.ready = _mobile_lens_profile_ready(&p, camera, lens);
+    read.supported = _mobile_lens_supported(self, &p, camera, lens);
+    dt_pthread_mutex_unlock(&darktable.plugin_threadsafe);
+  }
+  else
+    read.supported = _mobile_lens_supported(self, &p, NULL, NULL);
+  return read;
+}
+
+G_MODULE_EXPORT dt_mobile_lens_read_t *dt_iop_mobile_lens_begin_read(dt_iop_module_t *self)
+{
+  if(!self || !self->params || !self->default_params || !self->dev) return NULL;
+  dt_mobile_lens_read_t *read = g_new(dt_mobile_lens_read_t, 1);
+  *read = _mobile_lens_read(self);
+  return read;
+}
+
+G_MODULE_EXPORT int dt_iop_mobile_lens_read_choice(const dt_mobile_lens_read_t *read, const char *name, int value)
+{
+  if(!read || !name) return 0;
+  dt_iop_module_t *self = read->module;
   if(!strcmp(name, "method")) return value >= (_have_embedded_metadata(self) ? 0 : 1) && value <= 2;
   if(!strcmp(name, "inverse")) return value == 0 || value == 1;
   if(!strcmp(name, "target_geom")) return value >= 1 && value <= 8;
   if(strcmp(name, "modify_flags") || value < 0 || value > 7) return 0;
-  dt_pthread_mutex_lock(&darktable.plugin_threadsafe);
-  lfDatabase *db = _mobile_lens_db(self);
-  const lfCamera *camera = _mobile_lens_camera(db, &p);
-  const lfLens *lens = _mobile_lens_profile(db, camera, &p);
-  const int supported = _mobile_lens_supported(self, &p, camera, lens);
-  dt_pthread_mutex_unlock(&darktable.plugin_threadsafe);
+  const dt_iop_lens_params_t &p = read->params;
+  const int supported = read->supported;
   if(!supported) return 0;
   if(value == DT_IOP_LENS_MODFLAG_ALL) return 1;
   if(value & ~supported) return 0;
@@ -188,11 +223,13 @@ G_MODULE_EXPORT int dt_iop_mobile_lens_choice_allowed(dt_iop_module_t *self, con
 
 /* kind: 0 float, 1 enum, 2 boolean, 3 action. This query is read-only and
  * returns effective image defaults, not a GUI's stale pre-initialization blob. */
-G_MODULE_EXPORT int dt_iop_mobile_lens_get_control(dt_iop_module_t *self, const char *name,
+G_MODULE_EXPORT int dt_iop_mobile_lens_read_control(const dt_mobile_lens_read_t *read, const char *name,
     double *value, double *minimum, double *maximum, double *original, int *kind)
 {
-  if(!self || !self->params || !self->default_params || !self->dev || !name) return 0;
-  const dt_iop_lens_params_t p = _mobile_lens_effective(self);
+  if(!read || !name) return 0;
+  dt_iop_module_t *self = read->module;
+  const dt_iop_lens_params_t &p = read->params;
+  const int supported = read->supported;
   const dt_iop_lens_params_t *d = (const dt_iop_lens_params_t *)self->default_params;
   *kind = 0;
   if(!strcmp(name, "method"))
@@ -212,11 +249,10 @@ G_MODULE_EXPORT int dt_iop_mobile_lens_get_control(dt_iop_module_t *self, const 
   {
     if(!strcmp(name, "modify_flags"))
     {
-      if(!_mobile_lens_supported(self, &p, NULL, NULL)) return 0;
+      if(!supported) return 0;
       *kind = 1; *value = p.modify_flags; *original = d->modify_flags; *minimum = 0; *maximum = 7; return 1;
     }
     const gboolean dng = image->exif_correction_type == CORRECTION_TYPE_DNG;
-    const int supported = _mobile_lens_supported(self, &p, NULL, NULL);
     if(!dng || (supported & (DT_IOP_LENS_MODIFY_FLAG_DISTORTION | DT_IOP_LENS_MODIFY_FLAG_TCA)))
     { MOBILE_LENS_FLOAT(cor_dist_ft, 0, 2) }
     if(!dng || (supported & DT_IOP_LENS_MODIFY_FLAG_VIGNETTING)) { MOBILE_LENS_FLOAT(cor_vig_ft, 0, 2) }
@@ -226,21 +262,13 @@ G_MODULE_EXPORT int dt_iop_mobile_lens_get_control(dt_iop_module_t *self, const 
     return 0;
   }
   if(p.method != DT_IOP_LENS_METHOD_LENSFUN) return 0;
-  dt_pthread_mutex_lock(&darktable.plugin_threadsafe);
-  lfDatabase *db = _mobile_lens_db(self);
-  const lfCamera *camera = _mobile_lens_camera(db, &p);
-  const lfLens *lens = _mobile_lens_profile(db, camera, &p);
-  const gboolean matched = lens && lens->Maker;
-  const gboolean ready = _mobile_lens_profile_ready(&p, camera, lens);
-  const int supported = !strcmp(name, "modify_flags") ? _mobile_lens_supported(self, &p, camera, lens) : 0;
-  dt_pthread_mutex_unlock(&darktable.plugin_threadsafe);
-  if(!matched) return 0;
-  if(!strcmp(name, "crop") && !camera)
+  if(!read->matched) return 0;
+  if(!strcmp(name, "crop") && !read->camera)
   { *value = p.crop; *original = d->crop; *minimum = .1f; *maximum = 20; return isfinite(*value); }
   MOBILE_LENS_FLOAT(focal, .1f, 4000)
   MOBILE_LENS_FLOAT(aperture, .1f, 128)
   MOBILE_LENS_FLOAT(distance, .01f, 10000)
-  if(!ready) return 0;
+  if(!read->ready) return 0;
   if(!strcmp(name, "modify_flags"))
   {
     if(!supported) return 0;
@@ -265,12 +293,13 @@ G_MODULE_EXPORT int dt_iop_mobile_lens_get_control(dt_iop_module_t *self, const 
 
 G_MODULE_EXPORT int dt_iop_mobile_lens_set_number(dt_iop_module_t *self, const char *name, double value)
 {
-  if(!self || !name || !isfinite(value)) return -1;
-  dt_iop_lens_params_t p = _mobile_lens_effective(self);
+  if(!self || !self->params || !self->default_params || !self->dev || !name || !isfinite(value)) return -1;
+  const dt_mobile_lens_read_t read = _mobile_lens_read(self);
+  dt_iop_lens_params_t p = read.params;
   double current, minimum, maximum, original;
   int kind;
   {
-    if(!dt_iop_mobile_lens_get_control(self, name, &current, &minimum, &maximum, &original, &kind)) return -1;
+    if(!dt_iop_mobile_lens_read_control(&read, name, &current, &minimum, &maximum, &original, &kind)) return -1;
     if(kind != 0 && value != trunc(value)) return -1;
     if(kind == 0)
     {
@@ -278,7 +307,7 @@ G_MODULE_EXPORT int dt_iop_mobile_lens_set_number(dt_iop_module_t *self, const c
       value = (double)(float)value;
     }
     if(value < minimum || value > maximum) return -1;
-    if(kind == 1 && !dt_iop_mobile_lens_choice_allowed(self, name, (int)value)) return -1;
+    if(kind == 1 && !dt_iop_mobile_lens_read_choice(&read, name, (int)value)) return -1;
     if(!strcmp(name, "lens.autodetect"))
     {
       p = *(dt_iop_lens_params_t *)self->default_params;

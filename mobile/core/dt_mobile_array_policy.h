@@ -63,6 +63,18 @@ static const dt_mobile_array_control dt_mobile_array_controls[] = {
   { "lowlight", "transition_y", "transition strength", 1, 6, 1, 0.f, 1.f, 0 },
 };
 
+// skip entire private LUTs and mask records before formatting their element paths
+static inline int dt_mobile_array_exposed(const char *operation, const char *path)
+{
+  if(!strcmp(operation, "rawprepare") && !strcmp(path, "raw_black_level_separate")) return 1;
+  for(size_t k = 0; k < sizeof(dt_mobile_array_controls) / sizeof(dt_mobile_array_controls[0]); k++)
+  {
+    const dt_mobile_array_control *control = &dt_mobile_array_controls[k];
+    if(!strcmp(operation, control->operation) && !strcmp(path, control->field)) return 1;
+  }
+  return 0;
+}
+
 /* Parse only the exact names emitted by visit_fields. No pointers, byte
  * offsets, signed indexes, partial names or arbitrary nesting are accepted. */
 static inline const dt_mobile_array_control *dt_mobile_array_control_for(

@@ -33,6 +33,122 @@ internal fun testMeasurement(input: BenchmarkInput, enabled: Boolean, index: Int
 }
 
 class BenchmarkSuiteTest {
+    @Test fun moduleTimingsPreserveOrderInstancesAndDistinguishBothCacheLayers() {
+        val trace = PreviewMeasurement { _, _, _, _ -> error("unused") }
+        trace.durations["controlsNs"] = 9_000_000L
+        trace.controlsReused = true
+        val timings = ModuleTimings()
+        val hit = timings.previewReport(trace)
+        assertTrue(hit.getBoolean("previewReused"))
+        assertTrue(hit.getBoolean("controlsReused"))
+        assertEquals(0, hit.getJSONArray("modules").length())
+        assertEquals(9_000_000L, hit.getLong("controlsNs"))
+        trace.rendered = true
+        trace.controlsReused = false
+        timings.record("demosaic", 0, 3_500_000_000L, true, LongArray(11).apply { this[4] = 3_400_000_000L })
+        timings.record("exposure", 0, 312_000, false, LongArray(11))
+        timings.record("exposure", 2, 401_000, false, LongArray(11))
+        val fresh = timings.previewReport(trace)
+        assertFalse(fresh.getBoolean("previewReused"))
+        assertFalse(fresh.getBoolean("controlsReused"))
+        val rows = fresh.getJSONArray("modules")
+        assertEquals(3, rows.length())
+        assertEquals("demosaic", rows.getJSONObject(0).getString("op"))
+        assertEquals(3_500_000_000L, rows.getJSONObject(0).getLong("elapsedNs"))
+        assertTrue(rows.getJSONObject(0).getBoolean("reused"))
+        assertEquals(3_400_000_000L, rows.getJSONObject(0).getJSONObject("stages").getLong("lookupNs"))
+        assertFalse(rows.getJSONObject(1).getBoolean("reused"))
+        assertEquals(2, rows.getJSONObject(2).getInt("instance"))
+        assertEquals(0, hit.getJSONArray("modules").length())
+        timings.record("exposure", 0, 23_000, false, LongArray(11))
+        val totals = moduleDurations(timings.previewReport(trace))
+        assertEquals(listOf("demosaic", "exposure", "exposure@2"), totals.keys.toList())
+        assertEquals(335_000L, totals.getValue("exposure"))
+        assertEquals(401_000L, totals.getValue("exposure@2"))
+        assertTrue(moduleDurations(JSONObject()).isEmpty())
+        assertTrue(moduleDurations(null).isEmpty())
+    }
+
+    @Test fun separatesModuleStagesFromNestedDemosaicDetails() {
+        val sample = ModuleTimings()
+        sample.record("demosaic", 0, 400, false, longArrayOf(12, 350, 15, 2, 1, 240, 7, 90, 3, 1, 6))
+        sample.record("colorout", 0, 175, false, longArrayOf(20, 110, 9, 30, 0, 0, 0, 0, 0, 12, 12))
+        val modules = sample.report()
+        val raw = modules.getJSONObject(0).getJSONObject("stages")
+        assertEquals(6, raw.getInt("bands"))
+        assertEquals(350L, raw.getLong("processNs"))
+        val details = raw.getJSONObject("processDetails")
+        assertEquals(240L, details.getLong("interpolateNs"))
+        assertEquals(7L, details.getLong("borderNs"))
+        assertEquals(90L, details.getLong("resampleNs"))
+        assertEquals(3L, details.getLong("storeNs"))
+        val output = modules.getJSONObject(1).getJSONObject("stages")
+        assertFalse(output.has("processDetails"))
+        assertEquals(12, output.getInt("calls"))
+        assertEquals(20L, output.getLong("inputNs"))
+        assertEquals(110L, output.getLong("processNs"))
+        assertEquals(9L, output.getLong("finishNs"))
+        assertEquals(30L, output.getLong("copyNs"))
+        val report = JSONObject().put("modules", modules)
+        assertEquals(mapOf("demosaic" to 240L), moduleDurations(report, "interpolateNs"))
+        assertEquals(110L, moduleDurations(report, "processNs").getValue("colorout"))
+        assertTrue(moduleDurations(report, "absent").isEmpty())
+    }
+
+    @Test fun keepsParallelTileWorkSeparateFromModuleWallTimeAndColorSteps() {
+        val sample = ModuleTimings()
+        val parts = longArrayOf(21, 350, 15, 0, 0, 240, 7, 90, 3, 1, 50, 16, 1, 348, 8, 0, 1176,
+            90, 110, 150, 100, 220, 0, 0, 0)
+        sample.record("demosaic", 0, 400, false, parts)
+        val color = LongArray(25).apply {
+            this[0] = 20
+            this[9] = 6
+            this[10] = 6
+            this[11] = 19
+            this[15] = 6
+            this[22] = 55
+            this[24] = 4
+        }
+        sample.record("colorout", 0, 92, false, color)
+        sample.record("colorin", 1, 31, false, LongArray(25).apply { this[22] = 18; this[23] = 9 })
+        val trace = PreviewMeasurement { _, _, _, _ -> error("unused") }
+        trace.durations["controlsGeometryNs"] = 10L
+        val report = sample.previewReport(trace)
+        assertEquals(10L, report.getLong("controlsGeometryNs"))
+        fun value(key: String) = moduleDurations(report, key)
+        assertEquals(400L, moduleDurations(report).getValue("demosaic"))
+        assertEquals(1176L, value("skippedRows").getValue("demosaic"))
+        assertEquals(mapOf("demosaic" to 220L), value("selectNs"))
+        assertEquals(348L, value("kernelNs").getValue("demosaic"))
+        assertEquals(8L, value("blendNs").getValue("demosaic"))
+        assertEquals(19L, value("transformNs").getValue("colorout"))
+        assertEquals(6L, value("directBands").getValue("colorout"))
+        assertEquals(mapOf("colorout" to 55L, "colorin@1" to 18L), value("profileNs"))
+        assertEquals(mapOf("colorout" to 4L), value("encodeNs"))
+        assertEquals(mapOf("colorin@1" to 9L), value("dngLookNs"))
+        sample.record("demosaic", 1, 0, false, LongArray(24))
+        assertTrue(runCatching { sample.report() }.isFailure)
+    }
+
+    @Test fun exportStagesPreserveNanosecondsAndRejectIncompleteMeasurements() {
+        val sample = ExportMeasurement { _, _, _, _ -> error("unused") }
+        sample.nativeNs = 6_200_000_000L
+        sample.publishNs = 165_000_000L
+        sample.stages = longArrayOf(4_500_000_000L, 37_000_000, 980_000_000, 92_000_000, 1, 4)
+        val stages = sample.report(30_000_000)
+        assertEquals(sample.nativeNs, stages.getLong("nativeNs"))
+        assertEquals(sample.publishNs, stages.getLong("publishNs"))
+        assertEquals(4_500_000_000L, stages.getLong("pipelineNs"))
+        assertEquals(37_000_000L, stages.getLong("packNs"))
+        assertEquals(980_000_000L, stages.getLong("pngEncodeNs"))
+        assertEquals(92_000_000L, stages.getLong("tempWriteNs"))
+        assertEquals(30_000_000L, stages.getLong("outputBytes"))
+        assertTrue(stages.getBoolean("packedInPlace"))
+        assertEquals(4, stages.getInt("pngWorkers"))
+        sample.stages = LongArray(6)
+        assertThrows(IllegalStateException::class.java) { sample.report(1) }
+    }
+
     @get:Rule val folder = TemporaryFolder()
     private val normal = BenchmarkReading(300, 0, false)
 

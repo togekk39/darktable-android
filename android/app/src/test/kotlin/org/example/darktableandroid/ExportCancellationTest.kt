@@ -50,7 +50,7 @@ class ExportCancellationTest {
 
         @Implementation fun capabilities() = 1
         @Implementation fun open(path: String) = 1L
-        @Implementation fun listModules(handle: Long) = "[]"
+        @Implementation fun moduleBytes(handle: Long, timings: LongArray?) = "[]".toByteArray()
         @Implementation fun listExportFormats(handle: Long) = """[{"name":"png","extension":"png"}]"""
         @Implementation fun renderPreview(handle: Long, width: Int, height: Int, size: IntArray): ByteArray {
             size[0] = 1

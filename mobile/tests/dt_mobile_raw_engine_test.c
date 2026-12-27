@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "dt_mobile.h"
+#include "imageio/export_timing.h"
 #include <stdbool.h>
 #include "gpr.h"
 #include <stdint.h>
@@ -18,6 +19,36 @@
 #define ENGINE_OK(call) do { dt_mobile_status status = (call); \
   if(status != DT_MOBILE_OK) { fprintf(stderr, "%s: %s\n", #call, \
     session ? dt_mobile_last_error(session) : dt_mobile_open_error()); goto failed; } } while(0)
+
+typedef struct raw_measurements
+{
+  int invalid, demosaic, output;
+} raw_measurements;
+
+static void measure_export(void *context, const char *op, int instance, int64_t elapsed_us, int reused,
+                           const dt_mobile_module_timing_t *parts)
+{
+  raw_measurements *sample = context;
+  sample->invalid += instance < 0 || reused || parts->lookup_us
+    || parts->input_us + parts->process_us + parts->finish_us + parts->copy_us > elapsed_us;
+  sample->invalid += parts->transform_us + parts->histogram_us > parts->input_us
+    || parts->kernel_us > parts->process_us || parts->blend_us > parts->finish_us
+    || parts->profile_us + parts->look_us + parts->encode_us > parts->kernel_us
+    || parts->direct_bands > parts->bands || (parts->direct_bands && strcmp(op, "colorout"));
+  if(!strcmp(op, "demosaic"))
+  {
+    sample->demosaic++;
+    sample->invalid += !parts->calls || !parts->bands || !parts->interpolate_us
+      || parts->interpolate_us + parts->border_us + parts->resample_us > parts->kernel_us;
+  }
+  else if(!strcmp(op, "colorout"))
+  {
+    sample->output++;
+    sample->invalid += !parts->calls || (parts->bands && parts->calls != parts->bands);
+    sample->invalid += !parts->profile_us || !parts->kernel_us
+      || (parts->direct_bands && (parts->direct_bands != parts->bands || parts->copy_us));
+  }
+}
 
 static uint32_t read_be32(const unsigned char *p)
 {
@@ -169,7 +200,14 @@ int main(int argc, char **argv)
 
   if(argc == 4) CHECK(whitebalance_checks(session));
 
-  ENGINE_OK(dt_mobile_export(session, argv[2], "png", 90));
+  raw_measurements sample = { 0 };
+  dt_mobile_export_timing_t timing = { .module = measure_export, .context = &sample };
+  CHECK(!dt_mobile_set_export_timing(&timing));
+  const dt_mobile_status exported_status = dt_mobile_export(session, argv[2], "png", 90);
+  CHECK(dt_mobile_set_export_timing(NULL) == &timing);
+  ENGINE_OK(exported_status);
+  CHECK(timing.packed && timing.png_workers == 1);
+  CHECK(!sample.invalid && sample.demosaic == 1 && sample.output == 1);
   CHECK(png_dimensions(argv[2], &output_width, &output_height));
   CHECK(output_width == source_info.input_width && output_height == source_info.input_height);
   CHECK(output_width > (uint32_t)width && output_height > (uint32_t)height);

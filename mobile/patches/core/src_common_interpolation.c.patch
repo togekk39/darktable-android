@@ -66,7 +66,7 @@
 +    }
  
    int vmaxtaps = 0;
-@@ -1078,4 +1099,13 @@
+@@ -1078,4 +1099,14 @@
      dt_print(DT_DEBUG_ALWAYS, "[dt_interpolation_resample] failed to allocate reduction buffer");
  
 +  // bound the per-thread row cache across all workers, including on large previews
@@ -75,22 +75,29 @@
 +     && (size_t)roi_out->width <= 8 * DT_MEGA / sizeof(dt_aligned_pixel_t) / nthreads / vtaps)
 +  {
 +    rows = dt_alloc_perthread((size_t)roi_out->width * vtaps, sizeof(dt_aligned_pixel_t), &row_stride);
-+    if(rows) tags = g_try_new0(int, nthreads * vtaps);
++    if(rows) tags = g_try_new0(int, nthreads * vtaps + roi_out->width);
++    if(tags) _mobile_xtrans_starts(tags + nthreads * vtaps, roi_out->width, hlength, hindex);
 +  }
 +
    dt_get_perf_times(&mid);
  
-@@ -1097,4 +1127,9 @@
+@@ -1097,4 +1128,15 @@
      const int vl = vlength[vlidx++]; // V(ertical) L(ength)
  
 +    dt_aligned_pixel_t *lines[MOBILE_XTRANS_TAPS];
 +    const gboolean cached = tags && _mobile_xtrans_rows(lines, dt_get_perthread(rows, row_stride),
 +      tags + (size_t)dt_get_thread_num() * vtaps, vtaps, in, in_stride_floats,
-+      vindex + viidx, vl, roi_out->width, hlength, hindex, hkernel);
++      vindex + viidx, vl, roi_out->width, hlength, hindex, hkernel, tags + nthreads * vtaps);
++    if(cached && buffer)
++    {
++      _mobile_xtrans_reduce(out + oy * out_stride_floats, lines, vkernel + vkidx,
++                            roi_out->width, vl, vtaps);
++      continue;
++    }
 +
      // Process each output column
      for(size_t ox = 0; ox < (size_t)roi_out->width; ox++)
-@@ -1106,19 +1141,10 @@
+@@ -1106,19 +1148,10 @@
        for(size_t iy = 0; iy < vl; iy++)
        {
 -        // This is our input line
@@ -116,26 +123,26 @@
 +                                    hindex + hkidx, hkernel + hkidx, hl);
  
          const float vtap = vkernel[vkidx++];
-@@ -1134,6 +1160,4 @@
+@@ -1134,6 +1167,4 @@
          }
  
 -        // Reset horizontal resampling context
 -        hkidx -= hl;
        }
        if(buffer)
-@@ -1154,5 +1178,4 @@
+@@ -1154,5 +1185,4 @@
        copy_pixel_nontemporal(out + baseidx, buffer ? buffer[0] : vs);
        // Reset vertical resampling context
 -      viidx -= vl;
        vkidx -= vl;
  
-@@ -1162,4 +1185,5 @@
+@@ -1162,4 +1192,5 @@
    }
    dt_omploop_sfence();
 +  done = TRUE;
  
  exit:
-@@ -1170,5 +1194,26 @@
+@@ -1170,5 +1201,26 @@
    dt_free_align(vlength);
    dt_free_align(scratch);
 +  dt_free_align(rows);
@@ -162,14 +169,14 @@
 +                   in, &key->input, 0, dst_first, first_row, past_row);
  }
  
-@@ -1182,5 +1227,5 @@
+@@ -1182,5 +1234,5 @@
                                 const dt_iop_roi_t *const roi_in)
  {
 -  _resample(itor, out, roi_out, in, roi_in, MAX(0, roi_out->x), MAX(0, roi_out->y));
 +  _resample(itor, out, roi_out, in, roi_in, MAX(0, roi_out->x), MAX(0, roi_out->y), 0, roi_in->height);
  }
  
-@@ -1219,5 +1264,5 @@
+@@ -1219,5 +1271,5 @@
    _resample(itor, out, &oroi, in, &iroi,
              roi_out->x - roi_in->x * roi_out->scale,
 -            roi_out->y - roi_in->y * roi_out->scale);

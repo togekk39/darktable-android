@@ -232,11 +232,47 @@ static int update_mobile_raster_parameter(dt_iop_module_t *module, const char *p
   return -1;
 }
 
-static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter_json *description)
+static char *mobile_blend_choices(dt_develop_blend_colorspace_t colorspace)
 {
-  if(!mobile_blending_available(module)) return;
+  GString *json = g_string_new(NULL);
+  for(size_t k = 0; dt_develop_blend_mode_names[k].name; k++)
+  {
+    const dt_introspection_type_enum_tuple_t *choice = dt_develop_blend_mode_names + k;
+    if(!mobile_blending_mode_allowed(colorspace, choice->value)) continue;
+    if(json->len) g_string_append_c(json, ',');
+    g_string_append_printf(json, "{\"value\":%d,\"label\":", choice->value);
+    json_string(json, choice->description && choice->description[0] ? choice->description : choice->name);
+    g_string_append_c(json, '}');
+  }
+  return g_string_free(json, FALSE);
+}
+
+// Borrow the first matching module's parameters only during this locked
+// read. Mask sources and conditional channels remain instance-specific.
+typedef struct mobile_blend_menu
+{
+  const dt_develop_blend_params_t *params, *defaults;
+  gboolean invert;
+  char *choices, *common;
+} mobile_blend_menu;
+
+static void append_mobile_blend_menu(dt_iop_module_t *module, parameter_json *description,
+                                     mobile_blend_menu *menus)
+{
   const dt_develop_blend_params_t *p = module->blend_params, *d = module->default_blendop_params;
   const dt_develop_blend_colorspace_t colorspace = mobile_blending_colorspace(module);
+  mobile_blend_menu *menu = &menus[colorspace];
+  const gboolean invert = mobile_drawn_invert_available(module);
+  GString *json = description->json;
+  if(menu->common && menu->invert == invert
+     && !memcmp(menu->params, p, sizeof(*p)) && !memcmp(menu->defaults, d, sizeof(*d)))
+  {
+    if(!description->first) g_string_append_c(json, ',');
+    g_string_append(json, menu->common);
+    description->first = FALSE;
+    return;
+  }
+  const size_t start = json->len + !description->first;
   append_mobile_blend_number(description, "blend.enabled", "enable blending", "bool",
                              !!(p->mask_mode & DEVELOP_MASK_ENABLED), 0, 1,
                              !!(d->mask_mode & DEVELOP_MASK_ENABLED));
@@ -244,14 +280,13 @@ static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter
   append_mobile_blend_number(description, "blend.reverse", "reverse blend order", "bool",
                              !!(p->blend_mode & DEVELOP_BLEND_REVERSE), 0, 1,
                              !!(d->blend_mode & DEVELOP_BLEND_REVERSE));
-  if(mobile_drawn_invert_available(module))
+  if(invert)
     append_mobile_blend_number(description, "blend.drawn_invert", "invert mask", "bool",
                                !!(p->mask_combine & DEVELOP_COMBINE_MASKS_POS), 0, 1,
                                !!(d->mask_combine & DEVELOP_COMBINE_MASKS_POS));
   if(mobile_blending_fulcrum_available(module))
     append_mobile_blend_number(description, "blend.fulcrum", "blend fulcrum (EV)", "float",
                                p->blend_parameter, -18, 18, d->blend_parameter);
-  GString *json = description->json;
   if(!description->first) g_string_append_c(json, ',');
   description->first = FALSE;
   g_string_append_printf(json, "{\"name\":\"blend.mode\",\"label\":\"blend mode\",\"type\":\"enum\",\"value\":%u,\"min\":0,\"max\":255",
@@ -260,18 +295,23 @@ static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter
   if(mobile_blending_mode_allowed(colorspace, original))
     g_string_append_printf(json, ",\"default\":%u", original);
   g_string_append(json, ",\"choices\":[");
-  gboolean first = TRUE;
-  for(size_t k = 0; dt_develop_blend_mode_names[k].name; k++)
-  {
-    const dt_introspection_type_enum_tuple_t *choice = dt_develop_blend_mode_names + k;
-    if(!mobile_blending_mode_allowed(colorspace, choice->value)) continue;
-    if(!first) g_string_append_c(json, ',');
-    first = FALSE;
-    g_string_append_printf(json, "{\"value\":%d,\"label\":", choice->value);
-    json_string(json, choice->description && choice->description[0] ? choice->description : choice->name);
-    g_string_append_c(json, '}');
-  }
+  if(!menu->choices) menu->choices = mobile_blend_choices(colorspace);
+  g_string_append(json, menu->choices);
   g_string_append(json, "]}");
+  if(!menu->common)
+  {
+    menu->common = g_strdup(json->str + start);
+    menu->params = p;
+    menu->defaults = d;
+    menu->invert = invert;
+  }
+}
+
+static void append_mobile_blending_parameters(dt_iop_module_t *module, parameter_json *description,
+                                              mobile_blend_menu *menus)
+{
+  if(!mobile_blending_available(module)) return;
+  append_mobile_blend_menu(module, description, menus);
   append_mobile_raster_parameters(module, description);
   append_mobile_parametric_parameters(module, description);
 }

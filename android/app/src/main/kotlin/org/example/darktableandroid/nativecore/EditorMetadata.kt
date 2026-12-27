@@ -78,6 +78,38 @@ internal fun List<EditorModule>.initialControlModule(): String? =
     firstOrNull { it.operation == "exposure" && it.hasEditableControls }?.operation
         ?: firstOrNull { it.hasEditableControls }?.operation
 
+/** Session-local, used only on the native dispatcher. An undo and its redo
+ * usually alternate between two snapshots, even when the preview is cached.
+ * A history position alone can refer to a different edit after branching. */
+internal class ModuleSnapshots {
+    private class Entry(val utf8: ByteArray, val modules: List<EditorModule>)
+    private val entries = ArrayList<Entry>(2)
+    var reused = false
+        private set
+
+    // take ownership of a fresh JNI array. Compare at most two snapshots
+    // before allocating a String, decoding UTF-8 or parsing JSON
+    fun read(utf8: ByteArray): List<EditorModule> {
+        val match = entries.indexOfFirst { it.utf8.contentEquals(utf8) }
+        reused = match >= 0
+        if(reused) {
+            val hit = entries.removeAt(match)
+            entries.add(hit)
+            return hit.modules
+        }
+        val modules = parseModules(utf8.toString(Charsets.UTF_8))
+        if(utf8.size > 512 * 1024) return modules
+        if(entries.size == 2) entries.removeAt(0)
+        entries.add(Entry(utf8, modules))
+        return modules
+    }
+
+    fun clear() {
+        entries.clear()
+        reused = false
+    }
+}
+
 internal fun parseModules(json: String): List<EditorModule> = JSONArray(json).let { modules ->
     List(modules.length()) { index ->
         val module = modules.getJSONObject(index)

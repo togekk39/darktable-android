@@ -4,11 +4,14 @@
 
 /* The original plugin resolves image defaults, database matches and mode-specific
  * consumption. Never write its has_been_set flag through the generic setter. */
-typedef int (*mobile_lens_control_function)(dt_iop_module_t *, const char *, double *, double *, double *, double *, int *);
+typedef struct dt_mobile_lens_read_t dt_mobile_lens_read_t;
+typedef dt_mobile_lens_read_t *(*mobile_lens_begin_function)(dt_iop_module_t *);
+typedef int (*mobile_lens_control_function)(const dt_mobile_lens_read_t *, const char *,
+                                             double *, double *, double *, double *, int *);
 typedef int (*mobile_lens_number_function)(dt_iop_module_t *, const char *, double);
 typedef int (*mobile_lens_text_function)(dt_iop_module_t *, const char *, const char *);
 typedef char *(*mobile_lens_metadata_function)(dt_iop_module_t *);
-typedef int (*mobile_lens_choice_function)(dt_iop_module_t *, const char *, int);
+typedef int (*mobile_lens_choice_function)(const dt_mobile_lens_read_t *, const char *, int);
 
 static int prepare_mobile_lens_parameters(dt_iop_module_t *module)
 {
@@ -22,11 +25,15 @@ static int prepare_mobile_lens_parameters(dt_iop_module_t *module)
 static void append_mobile_lens_parameters(dt_iop_module_t *module, parameter_json *description)
 {
   if(!module || strcmp(module->op, "lens") || !module->module) return;
+  mobile_lens_begin_function begin = NULL;
   mobile_lens_control_function get = NULL;
   mobile_lens_choice_function allowed = NULL;
-  g_module_symbol(module->module, "dt_iop_mobile_lens_get_control", (gpointer *)&get);
-  g_module_symbol(module->module, "dt_iop_mobile_lens_choice_allowed", (gpointer *)&allowed);
-  if(!get) return;
+  g_module_symbol(module->module, "dt_iop_mobile_lens_begin_read", (gpointer *)&begin);
+  g_module_symbol(module->module, "dt_iop_mobile_lens_read_control", (gpointer *)&get);
+  g_module_symbol(module->module, "dt_iop_mobile_lens_read_choice", (gpointer *)&allowed);
+  if(!begin || !get || !allowed) return;
+  dt_mobile_lens_read_t *read = begin(module);
+  if(!read) return;
   static const struct { const char *name, *label; } controls[] = {
     { "method", "correction method" }, { "modify_flags", "corrections" }, { "inverse", "mode" },
     { "target_geom", "target geometry" }, { "scale", "image scale" }, { "crop", "sensor crop factor" },
@@ -42,7 +49,7 @@ static void append_mobile_lens_parameters(dt_iop_module_t *module, parameter_jso
   {
     double value, minimum, maximum, original;
     int kind;
-    if(get(module, controls[index].name, &value, &minimum, &maximum, &original, &kind) != 1) continue;
+    if(get(read, controls[index].name, &value, &minimum, &maximum, &original, &kind) != 1) continue;
     if(kind != 1)
     {
       append_mobile_blend_number(description, controls[index].name, controls[index].label,
@@ -67,7 +74,7 @@ static void append_mobile_lens_parameters(dt_iop_module_t *module, parameter_jso
     {
       const dt_introspection_type_enum_tuple_t *entry = field->Enum.values + choice;
       if(entry->value < minimum || entry->value > maximum) continue;
-      if(allowed && !allowed(module, controls[index].name, entry->value)) continue;
+      if(!allowed(read, controls[index].name, entry->value)) continue;
       if(!first) g_string_append_c(json, ',');
       first = FALSE;
       g_string_append_printf(json, "{\"value\":%d,\"label\":", entry->value);
@@ -76,6 +83,7 @@ static void append_mobile_lens_parameters(dt_iop_module_t *module, parameter_jso
     }
     g_string_append(json, "]}");
   }
+  g_free(read);
 }
 
 static void append_mobile_lens_correction(dt_iop_module_t *module, GString *json)
