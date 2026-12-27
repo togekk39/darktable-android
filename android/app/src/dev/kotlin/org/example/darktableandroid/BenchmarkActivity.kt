@@ -251,15 +251,31 @@ private fun ModuleBreakdown(data: JSONObject) {
                     selected = if(open) null else op
                 }.padding(vertical = 10.dp))
             if(open) {
-                for((key, title) in listOf("inputNs" to R.string.b1_input, "processNs" to R.string.b1_process,
+                for((key, title) in listOf("lookupNs" to R.string.b1_lookup, "inputNs" to R.string.b1_input,
+                    "transformNs" to R.string.b1_transform, "histogramNs" to R.string.b1_histogram,
+                    "processNs" to R.string.b1_process, "kernelNs" to R.string.b1_kernel,
+                    "profileNs" to R.string.b1_profile, "dngLookNs" to R.string.b1_look, "encodeNs" to R.string.b1_encode,
                     "interpolateNs" to R.string.b1_interpolate, "borderNs" to R.string.b1_border,
                     "resampleNs" to R.string.b1_resample, "storeNs" to R.string.b1_store,
-                    "finishNs" to R.string.b1_finish, "copyNs" to R.string.b1_copy)) {
+                    "finishNs" to R.string.b1_finish, "blendNs" to R.string.b1_blend, "copyNs" to R.string.b1_copy)) {
                     val a = moduleDurations(first, key)[op]
                     val b = moduleDurations(output, key)[op]
                     if((a ?: 0) == 0L && (b ?: 0) == 0L) continue
-                    val nested = key in listOf("interpolateNs", "borderNs", "resampleNs", "storeNs")
-                    MetricRow(stringResource(title), ms(a), ms(b), Modifier.padding(start = if(nested) 26.dp else 12.dp))
+                    val indent = when(key) {
+                        "lookupNs", "inputNs", "processNs", "finishNs", "copyNs" -> 12.dp
+                        "transformNs", "histogramNs", "kernelNs", "blendNs" -> 24.dp
+                        else -> 36.dp
+                    }
+                    MetricRow(stringResource(title), ms(a), ms(b), Modifier.padding(start = indent))
+                }
+                if(op in moduleDurations(first, "loadNs") || op in moduleDurations(output, "loadNs")) {
+                    Text(stringResource(R.string.b1_workers), style = MaterialTheme.typography.bodySmall)
+                    for((key, title) in listOf("loadNs" to R.string.b1_load, "greenNs" to R.string.b1_green,
+                        "refineNs" to R.string.b1_refine, "derivativeNs" to R.string.b1_derivative,
+                        "selectNs" to R.string.b1_select)) {
+                        MetricRow(stringResource(title), ms(moduleDurations(first, key)[op]),
+                            ms(moduleDurations(output, key)[op]), Modifier.padding(start = 12.dp))
+                    }
                 }
                 HorizontalDivider()
             }
@@ -270,8 +286,13 @@ private fun ModuleBreakdown(data: JSONObject) {
             HorizontalDivider()
             MetricRow(stringResource(R.string.b1_controls), stringResource(R.string.undo), stringResource(R.string.redo))
             for((key, title) in listOf("controlsBuildNs" to R.string.b1_build_controls,
+                "controlsGeometryNs" to R.string.b1_geometry, "controlsScalarNs" to R.string.b1_scalar,
+                "controlsBlendingNs" to R.string.b1_blend, "controlsDetailNs" to R.string.b1_detail,
                 "controlsCopyNs" to R.string.b1_copy, "controlsReadNs" to R.string.b1_read_controls)) {
-                MetricRow(stringResource(title), ms(undo.getLong(key)), ms(redo.getLong(key)))
+                if(!undo.has(key) || !redo.has(key)) continue
+                val nested = key !in listOf("controlsBuildNs", "controlsCopyNs", "controlsReadNs")
+                MetricRow(stringResource(title), ms(undo.getLong(key)), ms(redo.getLong(key)),
+                    Modifier.padding(start = if(nested) 12.dp else 0.dp))
             }
         }
     }

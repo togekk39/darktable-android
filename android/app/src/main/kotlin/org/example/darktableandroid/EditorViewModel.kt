@@ -689,12 +689,16 @@ private class NativeSession(private var pointer: Long, val assetsDirectory: File
     val previews = PreviewHistory()
     private val modules = ModuleSnapshots()
     fun controls(handle: Long, trace: PreviewMeasurement? = null) = trace.timed("controlsNs") {
-        val parts = if(trace != null) LongArray(2) else null
+        val parts = if(trace != null) LongArray(6) else null
         val bytes = NativeCore.moduleBytes(handle, parts)
         val result = trace.timed("controlsReadNs") { modules.read(bytes) }
         if(trace != null && parts != null) {
             trace.durations["controlsBuildNs"] = parts[0]
             trace.durations["controlsCopyNs"] = parts[1]
+            trace.durations["controlsGeometryNs"] = parts[2]
+            trace.durations["controlsScalarNs"] = parts[3]
+            trace.durations["controlsBlendingNs"] = parts[4]
+            trace.durations["controlsDetailNs"] = parts[5]
             trace.controlsReused = modules.reused
         }
         result

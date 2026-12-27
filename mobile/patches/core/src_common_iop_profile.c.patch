@@ -1,0 +1,10 @@
+--- a/src/common/iop_profile.c
++++ b/src/common/iop_profile.c
+@@ -349,5 +349,6 @@
+ {
+   const size_t npixels = (size_t)width * height;
+-  DT_OMP_FOR()
++  // Balance RGB to Lab blocks across mobile cores of different speeds.
++  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 16384) num_threads(darktable.num_openmp_threads))
+   for(size_t k = 0; k < npixels; k++)
+   {

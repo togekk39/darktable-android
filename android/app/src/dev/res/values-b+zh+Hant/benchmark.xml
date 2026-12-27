@@ -52,4 +52,21 @@
     <string name="b1_controls">控制項（毫秒）</string>
     <string name="b1_build_controls">產生資料</string>
     <string name="b1_read_controls">讀取或解析</string>
+    <string name="b1_lookup">查詢快取</string>
+    <string name="b1_transform">色彩轉換</string>
+    <string name="b1_histogram">直方圖</string>
+    <string name="b1_kernel">模組執行</string>
+    <string name="b1_profile">色彩描述檔</string>
+    <string name="b1_look">DNG 外觀表</string>
+    <string name="b1_encode">輸出編碼</string>
+    <string name="b1_blend">混合</string>
+    <string name="b1_workers">平行區塊耗時總和（毫秒）。部分區塊會同時處理。</string>
+    <string name="b1_load">載入區塊</string>
+    <string name="b1_green">綠色插值</string>
+    <string name="b1_refine">色彩細化</string>
+    <string name="b1_derivative">方向梯度</string>
+    <string name="b1_select">選擇方向</string>
+    <string name="b1_geometry">裁切尺寸</string>
+    <string name="b1_scalar">參數</string>
+    <string name="b1_detail">其他控制項</string>
 </resources>

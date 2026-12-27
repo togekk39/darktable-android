@@ -14,17 +14,19 @@
 +static gboolean xtrans_markesteijn_interpolate(float *out,
                                             const float *const in,
                                             const int width,
-@@ -51,5 +58,8 @@
+@@ -51,5 +58,10 @@
                                             const uint8_t (*const xtrans)[6],
                                             const int passes,
 -                                           const uint32_t filters)
 +                                           const uint32_t filters,
 +                                           const int first_row,
 +                                           const int past_row,
++                                           const int skip_top,
++                                           const int skip_bottom,
 +                                           char *workspace, size_t padded_buffer_size)
  {
    static const short orth[12] = { 1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1 },
-@@ -62,13 +72,17 @@
+@@ -62,13 +74,17 @@
    // green pixels (initialized here only to avoid compiler warning)
    unsigned short sgrow = 0, sgcol = 0;
 +  dt_mobile_module_timing_t *parts = dt_mobile_module_timing();
@@ -47,15 +49,21 @@
 +    return FALSE;
    }
  
-@@ -102,9 +116,17 @@
+@@ -102,9 +118,23 @@
    // extra passes propagates out errors at edges, hence need more padding
    const int pad_tile = (passes == 1) ? 12 : 17;
 -  DT_OMP_FOR()
 +  // distribute short runs of tiles across fast and slow CPU cores
 +  const int step = TS - 2 * pad_tile;
 +  const int columns = (width + step - 1) / step;
-+  const int rows = (past_row - first_row + step - 1) / step;
-+  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 4) num_threads(darktable.num_openmp_threads))
++  // Keep the sensor phase and mirrored halo of the original outer tile.
++  // Only the retained rows need a result, including at the VNG edges.
++  const int begin = first_row + skip_top;
++  const int end = past_row - skip_bottom;
++  const int rows = (end - first_row + step - 1) / step;
++  gint64 load_us = 0, green_us = 0, refine_us = 0, derivative_us = 0, select_us = 0;
++  DT_OMP_PRAGMA(parallel for default(firstprivate) schedule(dynamic, 4) num_threads(darktable.num_openmp_threads)
++                reduction(+:load_us,green_us,refine_us,derivative_us,select_us))
    // step through TSxTS cells of image, each tile overlapping the
    // prior as interpolation needs a substantial border
 -  for(int top = -pad_tile; top < height - pad_tile; top += TS - (pad_tile*2))
@@ -67,13 +75,15 @@
 +    const int phase = (left + 600) % 6;
      char *const buffer = dt_get_perthread(all_buffers, padded_buffer_size);
      // rgb points to ndir TSxTS tiles of 3 channels (R, G, and B)
-@@ -126,5 +148,4 @@
+@@ -126,6 +156,6 @@
                                                              + TS * TS * ndir * sizeof(uint8_t));
  
 -    for(int left = -pad_tile; left < width - pad_tile; left += TS - (pad_tile*2))
      {
++      const gint64 load_start = parts ? g_get_monotonic_time() : 0;
        int mrow = MIN(top + TS, height + pad_tile);
-@@ -140,11 +161,13 @@
+       int mcol = MIN(left + TS, width + pad_tile);
+@@ -140,11 +170,13 @@
            if((col >= 0) && (row >= 0) && (col < width) && (row < height))
            {
 -            const int f = FCNxtrans(row, col, xtrans);
@@ -90,36 +100,56 @@
 +            const int c = colors[(row + 600) % 6][phase + (col - left)];
              for(int cc = 0; cc < 3; cc++)
              {
-@@ -204,5 +227,5 @@
+@@ -184,4 +216,5 @@
+         dt_iop_image_copy((float*)rgb[c], (float*)rgb[0], sizeof(*rgb) / sizeof(float));
+ 
++      const gint64 green_start = parts ? g_get_monotonic_time() : 0;
+       // note that successive calculations are inset within the tile
+       // so as to give enough border data, and there needs to be a 6
+@@ -204,5 +237,5 @@
            // vertical red & blue pairs near image bottom), reset min/max
            // between each pair
 -          if(FCNxtrans(row, col, xtrans) == 1)
 +          if(colors[(row + 600) % 6][phase + (col - left)] == 1)
            {
              min = FLT_MAX, max = 0.0f;
-@@ -249,5 +272,5 @@
+@@ -249,5 +282,5 @@
          {
            float color[8];
 -          const int f = FCNxtrans(row, col, xtrans);
 +          const int f = colors[(row + 600) % 6][phase + (col - left)];
            if(f == 1) continue;
            float (*const pix)[3] = &rgb[0][row - top][col - left];
-@@ -283,5 +306,5 @@
+@@ -267,4 +300,5 @@
+         }
+ 
++      const gint64 refine_start = parts ? g_get_monotonic_time() : 0;
+       for(int pass = 0; pass < passes; pass++)
+       {
+@@ -283,5 +317,5 @@
              for(int col = left + PAD_G_RECALC; col < mcol - PAD_G_RECALC; col++)
              {
 -              const int f = FCNxtrans(row, col, xtrans);
 +              const int f = colors[(row + 600) % 6][phase + (col - left)];
                if(f == 1) continue;
                const short *const hex = _hexmap(row,col,allhex);
-@@ -354,5 +377,5 @@
+@@ -354,5 +388,5 @@
            for(int col = left + pad_rb_br; col < mcol - pad_rb_br; col++)
            {
 -            const int f = 2 - FCNxtrans(row, col, xtrans);
 +            const int f = 2 - colors[(row + 600) % 6][phase + (col - left)];
              if(f == 1) continue;
              float(*rfx)[3] = &rgb[0][row - top][col - left];
-@@ -449,18 +472,27 @@
+@@ -400,4 +434,5 @@
+       } // end of multipass loop
  
++      const gint64 derivative_start = parts ? g_get_monotonic_time() : 0;
+       // jump back to the first set of rgb buffers (this is a nop
+       // unless on the second pass)
+@@ -448,74 +483,136 @@
+       }
+ 
++      const gint64 select_start = parts ? g_get_monotonic_time() : 0;
        /* Build homogeneity maps from the derivatives:                   */
 -      memset(homo, 0, sizeof(uint8_t) * ndir * TS * TS);
        const int pad_homo = (passes == 1) ? 10 : 15;
@@ -149,15 +179,18 @@
                for(int h = -1; h <= 1; h++)
 -                homo[d][row][col] += ((drv[d][row + v][col + h] <= tr) ? 1 : 0);
 -        }
+-
 +                count += drv[d][row + v][col + h] <= threshold[col];
 +            homo[d][row][col] = count;
 +          }
 +      }
- 
++
++      const int first = MAX(pad_tile, begin - top);
++      const int past = MIN(mrow - pad_tile, end - top);
        /* Build 5x5 sum of homogeneity maps for each pixel & direction */
-@@ -468,42 +500,64 @@
-         for(int row = pad_tile; row < mrow - pad_tile; row++)
-         {
+       for(unsigned d = 0; d < ndir; ++d)
+-        for(int row = pad_tile; row < mrow - pad_tile; row++)
+-        {
 -          // start before first column where homo[d][row][col+2] != 0,
 -          // so can know v5sum and homosum[d][row][col] will be 0
 -          int col = pad_tile-5;
@@ -174,6 +207,30 @@
 -        }
 -
 -      /* Average the most homogeneous pixels for the final result:       */
+-      for(int row = pad_tile; row < mrow - pad_tile; row++)
+-        for(int col = pad_tile; col < mcol - pad_tile; col++)
+-        {
+-          uint8_t hm[8] = { 0 };
+-          uint8_t maxval = 0;
+-          for(unsigned d = 0; d < ndir; ++d)
+-          {
+-            hm[d] = homosum[d][row][col];
+-            maxval = (maxval < hm[d] ? hm[d] : maxval);
+-          }
+-          maxval -= maxval >> 3;
+-          for(unsigned d = 0; d < ndir - 4; ++d)
+-          {
+-            if(hm[d] < hm[d + 4])
+-              hm[d] = 0;
+-            else if(hm[d] > hm[d + 4])
+-              hm[d + 4] = 0;
+-          }
+-          dt_aligned_pixel_t avg = { 0.0f };
+-          for(unsigned d = 0; d < ndir; ++d)
+-          {
+-            if(hm[d] >= maxval)
++        for(int row = first; row < past; row++)
++        {
 +          // each count is at most 9. Both sums fit in a byte, and adjacent
 +          // columns can be computed independently without a rolling dependency
 +          uint8_t vertical[TS];
@@ -195,7 +252,7 @@
 +      // summation order while processing neighboring pixels together
 +      if(ndir == 4)
 +      {
-+        for(int row = pad_tile; row < mrow - pad_tile; row++)
++        for(int row = first; row < past; row++)
 +        {
 +          DT_OMP_SIMD()
 +          for(int col = pad_tile; col < mcol - pad_tile; col++)
@@ -205,11 +262,17 @@
 +            const int cutoff = best - (best >> 3);
 +            dt_aligned_pixel_t avg = { 0.0f };
 +            for(unsigned d = 0; d < 4; d++)
-+            {
+             {
+-              for(int c = 0; c < 3; c++) avg[c] += rgb[d][row][col][c];
+-              avg[3]++;
 +              const int keep = homosum[d][row][col] >= cutoff;
 +              for(int c = 0; c < 3; c++) avg[c] += keep ? rgb[d][row][col][c] : 0.0f;
 +              avg[3] += keep;
-+            }
+             }
+-          }
+-          for(int c = 0; c < 3; c++)
+-            out[4 * (width * (row + top) + col + left) + c] = fmaxf(0.0f, avg[c]/avg[3]);
+-        }
 +            float *const dest = out + 4 * ((size_t)width * (row + top - first_row) + (col + left));
 +            for(int c = 0; c < 3; c++)
 +            {
@@ -218,63 +281,60 @@
 +            }
 +          }
 +        }
-+        continue;
 +      }
-+
-+      // in the three-pass case keep both estimates on a tie
-       for(int row = pad_tile; row < mrow - pad_tile; row++)
-         for(int col = pad_tile; col < mcol - pad_tile; col++)
-         {
--          uint8_t hm[8] = { 0 };
--          uint8_t maxval = 0;
--          for(unsigned d = 0; d < ndir; ++d)
--          {
--            hm[d] = homosum[d][row][col];
--            maxval = (maxval < hm[d] ? hm[d] : maxval);
--          }
--          maxval -= maxval >> 3;
--          for(unsigned d = 0; d < ndir - 4; ++d)
--          {
--            if(hm[d] < hm[d + 4])
--              hm[d] = 0;
--            else if(hm[d] > hm[d + 4])
--              hm[d + 4] = 0;
--          }
-+          uint8_t best = 0;
-+          for(unsigned d = 0; d < ndir; d++)
-+            best = MAX(best, homosum[d][row][col]);
-+          const int cutoff = best - (best >> 3);
-           dt_aligned_pixel_t avg = { 0.0f };
--          for(unsigned d = 0; d < ndir; ++d)
--          {
--            if(hm[d] >= maxval)
-+          for(unsigned d = 0; d < ndir; d++)
++      else
++      {
++        // in the three-pass case keep both estimates on a tie
++        for(int row = first; row < past; row++)
++          for(int col = pad_tile; col < mcol - pad_tile; col++)
 +          {
-+            const uint8_t score = homosum[d][row][col];
-+            if(score >= cutoff && score >= homosum[d ^ 4][row][col])
-             {
-               for(int c = 0; c < 3; c++) avg[c] += rgb[d][row][col][c];
-@@ -511,11 +565,23 @@
-             }
-           }
-+          float *const dest = out + 4 * ((size_t)width * (row + top - first_row) + (col + left));
-           for(int c = 0; c < 3; c++)
--            out[4 * (width * (row + top) + col + left) + c] = fmaxf(0.0f, avg[c]/avg[3]);
-+          {
-+            const float value = avg[c] / avg[3];
-+            dest[c] = value > 0.0f ? value : 0.0f;
++            uint8_t best = 0;
++            for(unsigned d = 0; d < ndir; d++)
++              best = MAX(best, homosum[d][row][col]);
++            const int cutoff = best - (best >> 3);
++            dt_aligned_pixel_t avg = { 0.0f };
++            for(unsigned d = 0; d < ndir; d++)
++            {
++              const uint8_t score = homosum[d][row][col];
++              if(score >= cutoff && score >= homosum[d ^ 4][row][col])
++              {
++                for(int c = 0; c < 3; c++) avg[c] += rgb[d][row][col][c];
++                avg[3]++;
++              }
++            }
++            float *const dest = out + 4 * ((size_t)width * (row + top - first_row) + (col + left));
++            for(int c = 0; c < 3; c++)
++            {
++              const float value = avg[c] / avg[3];
++              dest[c] = value > 0.0f ? value : 0.0f;
++            }
 +          }
-         }
++      }
++      if(parts)
++      {
++        load_us += green_start - load_start;
++        green_us += refine_start - green_start;
++        refine_us += derivative_start - refine_start;
++        derivative_us += select_start - derivative_start;
++        select_us += g_get_monotonic_time() - select_start;
++      }
      }
    }
 -  dt_free_align(all_buffers);
 -  _vng_lininterpolate(out, in, width, height, filters, xtrans, pad_tile);
 +  if(!workspace) dt_free_align(all_buffers);
 +  const gint64 border_start = parts ? g_get_monotonic_time() : 0;
-+  _vng_lininterpolate(out, in, width, height, filters, xtrans, pad_tile, first_row, past_row);
++  _vng_lininterpolate(out + (size_t)skip_top * width * 4, in, width, height,
++                      filters, xtrans, pad_tile, begin, end);
 +  if(parts)
 +  {
 +    parts->interpolate_us += border_start - start;
++    parts->skipped_rows += skip_top + skip_bottom;
++    parts->tile_load_us += load_us;
++    parts->tile_green_us += green_us;
++    parts->tile_refine_us += refine_us;
++    parts->tile_derivative_us += derivative_us;
++    parts->tile_select_us += select_us;
 +    parts->border_us += g_get_monotonic_time() - border_start;
 +    parts->bands++;
 +  }

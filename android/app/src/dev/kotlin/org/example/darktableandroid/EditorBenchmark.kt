@@ -44,11 +44,29 @@ internal class ModuleTimings {
     fun report() = JSONArray().apply {
         for(row in rows) {
             val p = row.parts
-            check(p.size == 11 && p.all { it >= 0 })
+            check((p.size == 11 || p.size == 25) && p.all { it >= 0 })
             val stages = JSONObject().put("inputNs", p[0]).put("processNs", p[1]).put("finishNs", p[2])
                 .put("copyNs", p[3]).put("lookupNs", p[4]).put("calls", p[9]).put("bands", p[10])
-            if(row.op == "demosaic") stages.put("processDetails", JSONObject()
-                .put("interpolateNs", p[5]).put("borderNs", p[6]).put("resampleNs", p[7]).put("storeNs", p[8]))
+            val process = JSONObject()
+            if(row.op == "demosaic") process.put("interpolateNs", p[5]).put("borderNs", p[6])
+                .put("resampleNs", p[7]).put("storeNs", p[8])
+            if(p.size == 25) {
+                stages.put("inputDetails", JSONObject().put("transformNs", p[11]).put("histogramNs", p[12]))
+                    .put("finishDetails", JSONObject().put("blendNs", p[14])).put("directBands", p[15])
+                process.put("kernelNs", p[13])
+                when(row.op) {
+                    "demosaic" -> {
+                        process.put("skippedRows", p[16])
+                        // Concurrent tile times are separate from elapsed module time.
+                        if((17..21).any { p[it] > 0 }) stages.put("tileWorkers", JSONObject()
+                            .put("loadNs", p[17]).put("greenNs", p[18]).put("refineNs", p[19])
+                            .put("derivativeNs", p[20]).put("selectNs", p[21]))
+                    }
+                    "colorin" -> process.put("profileNs", p[22]).put("dngLookNs", p[23])
+                    "colorout" -> process.put("profileNs", p[22]).put("encodeNs", p[24])
+                }
+            }
+            if(process.length() > 0) stages.put("processDetails", process)
             put(JSONObject().put("op", row.op).put("instance", row.instance)
                 .put("elapsedNs", row.ns).put("reused", row.reused).put("stages", stages))
         }
@@ -71,8 +89,9 @@ internal fun moduleDurations(stage: JSONObject?, step: String? = null): Map<Stri
         val id = row.getString("op") + if(instance == 0) "" else "@$instance"
         val ns = if(step == null) row.getLong("elapsedNs") else {
             val stages = row.optJSONObject("stages") ?: continue
-            val source = if(stages.has(step)) stages else stages.optJSONObject("processDetails") ?: continue
-            if(!source.has(step)) continue
+            val source = if(stages.has(step)) stages else
+                listOf("inputDetails", "processDetails", "finishDetails", "tileWorkers")
+                    .firstNotNullOfOrNull { key -> stages.optJSONObject(key)?.takeIf { it.has(step) } } ?: continue
             source.getLong(step)
         }
         result[id] = (result[id] ?: 0L) + ns

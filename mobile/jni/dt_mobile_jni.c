@@ -183,7 +183,14 @@ JNIEXPORT jbyteArray JNICALL Java_org_example_darktableandroid_nativecore_Native
   dt_mobile_session *session = (dt_mobile_session *)(intptr_t)handle;
   char *json = NULL;
   const jlong start = timings ? monotonic_ns() : 0;
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+  dt_mobile_export_timing_t record = { 0 };
+  dt_mobile_export_timing_t *previous = timings ? dt_mobile_set_export_timing(&record) : NULL;
+#endif
   const dt_mobile_status status = dt_mobile_modules(session, &json);
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+  if(timings) dt_mobile_set_export_timing(previous);
+#endif
   if(status != DT_MOBILE_OK) { dt_mobile_free_buffer(json); throw_status(env, session, status); return NULL; }
   const size_t length = json ? strlen(json) : 0;
   if(!length || length > INT_MAX)
@@ -194,8 +201,14 @@ JNIEXPORT jbyteArray JNICALL Java_org_example_darktableandroid_nativecore_Native
   dt_mobile_free_buffer(json);
   if(timings && bytes && !(*env)->ExceptionCheck(env))
   {
-    const jlong result[] = { generated - start, monotonic_ns() - generated };
-    (*env)->SetLongArrayRegion(env, timings, 0, 2, result);
+    const jlong result[] = {
+      generated - start, monotonic_ns() - generated,
+#ifdef DT_MOBILE_HAS_DARKTABLE_ENGINE
+      record.geometry_us * 1000, record.scalar_us * 1000, record.blending_us * 1000, record.detail_us * 1000
+#endif
+    };
+    const jsize count = sizeof(result) / sizeof(result[0]);
+    (*env)->SetLongArrayRegion(env, timings, 0, (*env)->GetArrayLength(env, timings) >= count ? count : 2, result);
   }
   return bytes;
 }
@@ -511,7 +524,12 @@ static void record_module(void *context, const char *op, int instance, int64_t e
     parts->input_us * 1000, parts->process_us * 1000, parts->finish_us * 1000,
     parts->copy_us * 1000, parts->lookup_us * 1000, parts->interpolate_us * 1000,
     parts->border_us * 1000, parts->resample_us * 1000, parts->store_us * 1000,
-    parts->calls, parts->bands
+    parts->calls, parts->bands,
+    parts->transform_us * 1000, parts->histogram_us * 1000, parts->kernel_us * 1000,
+    parts->blend_us * 1000, parts->direct_bands, parts->skipped_rows,
+    parts->tile_load_us * 1000, parts->tile_green_us * 1000, parts->tile_refine_us * 1000,
+    parts->tile_derivative_us * 1000, parts->tile_select_us * 1000,
+    parts->profile_us * 1000, parts->look_us * 1000, parts->encode_us * 1000
   };
   const jsize count = sizeof(values) / sizeof(values[0]);
   jlongArray stages = (*env)->NewLongArray(env, count);

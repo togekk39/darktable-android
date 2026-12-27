@@ -43,12 +43,6 @@ static gboolean _mobile_xtrans_direct(dt_dev_pixelpipe_iop_t *piece, float *in, 
   size_t workspace_stride = 0;
   char *const workspace = _mobile_xtrans_workspace(passes, &workspace_stride);
   if(!workspace) return FALSE;
-  float *const edge = overlap ? dt_iop_image_alloc(width, overlap, 4) : NULL;
-  if(overlap && !edge)
-  {
-    dt_free_align(workspace);
-    return FALSE;
-  }
   cache->hash[other] = DT_INVALID_HASH;
   uintptr_t begin = ((uintptr_t)in + page - 1) / page * page;
   for(int first = 0; first < height; first += rows)
@@ -56,20 +50,18 @@ static gboolean _mobile_xtrans_direct(dt_dev_pixelpipe_iop_t *piece, float *in, 
     const int past = MIN(first + rows, height);
     if(tile_rows)
     {
-      // outer tiles use local coordinates. Preserve the rows that the
-      // upstream copy would skip at the beginning of each later tile
+      // The halo is input only. Never overwrite the preceding tile.
       const int skip = first ? overlap : 0;
       const int top = first - skip;
       const int count = MIN(past + overlap, height) - top;
       float *const dest = out + (size_t)top * width * 4;
-      if(skip) memcpy(edge, dest, stride * skip * 4);
       xtrans_markesteijn_interpolate(dest, in + (size_t)top * width, width, count,
-                                     xtrans, passes, filters, 0, count, workspace, workspace_stride);
-      if(skip) memcpy(dest, edge, stride * skip * 4);
+                                     xtrans, passes, filters, 0, count, skip, top + count - past,
+                                     workspace, workspace_stride);
     }
     else
       xtrans_markesteijn_interpolate(out + (size_t)first * width * 4, in, width, height,
-                                     xtrans, passes, filters, first, past, workspace, workspace_stride);
+                                     xtrans, passes, filters, first, past, 0, 0, workspace, workspace_stride);
     // the next tile reads its leading halo, including reflected pixels
     const int done = past == height ? height : past - MAX(overlap, 2 * pad + 2);
     const uintptr_t end = ((uintptr_t)in + stride * done) / page * page;
@@ -79,7 +71,6 @@ static gboolean _mobile_xtrans_direct(dt_dev_pixelpipe_iop_t *piece, float *in, 
       begin = end;
     }
   }
-  dt_free_align(edge);
   dt_free_align(workspace);
   return TRUE;
 #else
@@ -126,19 +117,17 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
     const int skip = first ? border : 0;
     if(border)
     {
-      // the outer tile sees its own edges. Its top padding is replaced
-      // by the preceding tile's final rows before filtering the join
+      // Keep the preceding tile's final rows in place for resampling.
       const int start = first - skip;
       const int count = MIN(height, past + border) - start;
       if(!xtrans_markesteijn_interpolate(band + stride * keep, in + (size_t)width * start,
                                          width, count, key->pattern, passes, filters, 0, count,
-                                         workspace, workspace_stride))
+                                         skip, start + count - past, workspace, workspace_stride))
         break;
-      if(skip) memmove(band + stride * skip, band, stride * keep * sizeof(float));
     }
     else if(!xtrans_markesteijn_interpolate(band + stride * keep, in, width, height,
                                             key->pattern, passes, filters, first, past,
-                                            workspace, workspace_stride))
+                                            0, 0, workspace, workspace_stride))
       break;
 
     float *const src = band + stride * skip;
@@ -150,7 +139,8 @@ static gboolean _mobile_xtrans_bands(const dt_mobile_xtrans_key_t *key,
     if(parts) parts->resample_us += g_get_monotonic_time() - start;
     dst = end;
     if(dst == key->output.height) break;
-    dt_iop_image_copy(band, src + stride * (keep + rows - carry), stride * carry);
+    memmove(band + stride * border, src + stride * (keep + rows - carry),
+            stride * carry * sizeof(float));
   }
   dt_free_align(workspace);
   dt_free_align(band);

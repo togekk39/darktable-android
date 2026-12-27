@@ -32,6 +32,9 @@ static void measure_module(void *context, const char *op, int instance, int64_t 
   sample->invalid += !*op || instance < 0 || elapsed_us < 0 || reused;
   sample->invalid += parts->input_us + parts->process_us + parts->finish_us
     + parts->copy_us + parts->lookup_us > elapsed_us;
+  sample->invalid += parts->transform_us + parts->histogram_us > parts->input_us
+    || parts->kernel_us > parts->process_us || parts->blend_us > parts->finish_us
+    || parts->profile_us + parts->look_us + parts->encode_us > parts->kernel_us;
   sample->invalid += parts->interpolate_us + parts->border_us + parts->resample_us
     + parts->store_us > parts->process_us;
   sample->calls += parts->calls;
@@ -465,6 +468,17 @@ int main(int argc, char **argv)
   ENGINE_OK(preview_status);
   CHECK(!preview_modules.invalid && preview_modules.count > 1 && preview_modules.output == 1);
   CHECK(preview_modules.calls > 0);
+  dt_mobile_export_timing_t controls = { 0 };
+  CHECK(!dt_mobile_set_export_timing(&controls));
+  dt_mobile_status control_status = dt_mobile_modules(session, &curve_json);
+  CHECK(dt_mobile_set_export_timing(NULL) == &controls);
+  ENGINE_OK(control_status);
+  CHECK(controls.scalar_us > 0 && controls.blending_us > 0 && controls.detail_us > 0);
+  char *repeated = NULL;
+  ENGINE_OK(dt_mobile_modules(session, &repeated));
+  CHECK(!strcmp(curve_json, repeated));
+  dt_mobile_free_buffer(repeated);
+  dt_mobile_free_buffer(curve_json); curve_json = NULL;
   const int measured_count = preview_modules.count;
   ENGINE_OK(dt_mobile_render_preview(session, 96, 96, &after, &edited_width, &edited_height));
   CHECK(preview_modules.count == measured_count);

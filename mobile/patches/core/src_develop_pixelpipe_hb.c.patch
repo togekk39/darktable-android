@@ -14,14 +14,49 @@
 +  pipe->mobile_raw_export = FALSE;
    memset(pipe->mask_distort_buf, 0, sizeof(pipe->mask_distort_buf));
    memset(pipe->mask_distort_buf_size, 0, sizeof(pipe->mask_distort_buf_size));
-@@ -1783,4 +1787,6 @@
-                                           const int position)
- {
+@@ -1781,6 +1785,9 @@
+                                           dt_develop_tiling_t *tiling,
+                                           dt_pixelpipe_flow_t *pixelpipe_flow,
+-                                          const int position)
+-{
++                                          const int position,
++                                          const gboolean recycle_band)
++{
 +  dt_mobile_module_timing_t *parts = dt_mobile_module_timing();
 +  const gint64 input_start = parts ? g_get_monotonic_time() : 0;
    /*  The data buffers **must always have** an alignment to DT_CACHELINE_BYTES.
        Any not aligned buffer means there is a major architecture problem within
-@@ -1874,4 +1880,10 @@
+@@ -1839,13 +1846,26 @@
+                     : "no work profile");
+ 
+-    // transform input cacheline to module input colorspace
+-    dt_ioppr_transform_image_colorspace(module, input, tmp,
++    // A single-use RGB export band can receive the final colorout
++    // pixels once its Lab input is in the spare line. Both buffers are
++    // borrowed, and the module still sees disjoint input and output.
++    const gboolean swap = recycle_band && cst_to == IOP_CS_LAB;
++    const gint64 transform = parts ? g_get_monotonic_time() : 0;
++    dt_ioppr_transform_image_colorspace(module, input, swap ? *output : tmp,
+                                       roi_in->width, roi_in->height,
+                                       cst_tmp, cst_to, &cst_tmp,
+                                       work_profile);
+-    if(tmp == input) // sorry, buffer allocation failed
++    if(parts) parts->transform_us += g_get_monotonic_time() - transform;
++    if(swap && cst_tmp == cst_to)
++    {
++      tmp = *output;
++      *output = input;
++      input = tmp;
++    }
++    else if(tmp == input)
+       dt_dev_pixelpipe_invalidate_cacheline(pipe, input, "inspace transform colorspace, no tmp");
+   }
++  const gint64 histogram = parts ? g_get_monotonic_time() : 0;
+   _collect_histogram_on_CPU(pipe, dev, tmp, roi_in, module, piece, pixelpipe_flow);
++  if(parts) parts->histogram_us += g_get_monotonic_time() - histogram;
+ 
+   const size_t in_bpp = dt_iop_buffer_dsc_to_bpp(input_format);
+@@ -1874,4 +1894,10 @@
      : FALSE;
  
 +  const gint64 process_start = parts ? g_get_monotonic_time() : 0;
@@ -32,20 +67,48 @@
 +  }
    if(!fitting && _piece_may_tile(piece))
    {
-@@ -1945,4 +1957,6 @@
+@@ -1889,5 +1915,7 @@
+     else
+     {
++      const gint64 kernel = parts ? g_get_monotonic_time() : 0;
+       module->process_tiling(module, piece, tmp, *output, roi_in, roi_out, in_bpp);
++      if(parts) parts->kernel_us += g_get_monotonic_time() - kernel;
+       if(want_bcache)
+       {
+@@ -1927,5 +1955,7 @@
+         _cpu_benchmark(pipe, module, piece, tmp, *output, roi_out, roi_in);
+ 
++      const gint64 kernel = parts ? g_get_monotonic_time() : 0;
+       module->process(module, piece, tmp, *output, roi_in, roi_out);
++      if(parts) parts->kernel_us += g_get_monotonic_time() - kernel;
+       if(want_bcache)
+       {
+@@ -1945,4 +1975,6 @@
    }
  
 +  const gint64 finish_start = parts ? g_get_monotonic_time() : 0;
 +  if(parts) parts->process_us += finish_start - process_start;
    if(_module_pipe_stop(pipe, module, *output) != DT_DEV_PIXELPIPE_STOP_NO)
    {
-@@ -2035,4 +2049,5 @@
+@@ -1988,4 +2020,5 @@
+   }
+ 
++  const gint64 blend = parts ? g_get_monotonic_time() : 0;
+   // blend needs input/output images with default colorspace
+   if(_transform_for_blend(module, piece))
+@@ -2030,4 +2063,5 @@
+     *pixelpipe_flow &= ~PIXELPIPE_FLOW_BLENDED_ON_GPU;
+   }
++  if(parts) parts->blend_us += g_get_monotonic_time() - blend;
+   if(tmp != input)
+   {
+@@ -2035,4 +2069,5 @@
      tmp = NULL;
    }
 +  if(parts) parts->finish_us += g_get_monotonic_time() - finish_start;
    return FALSE;
  }
-@@ -2320,4 +2335,7 @@
+@@ -2320,4 +2355,7 @@
  }
  
 +#include "mobile/adapters/develop/xtrans_preview.inc"
@@ -53,13 +116,13 @@
 +
  // recursive helper for process, returns TRUE in case of unfinished work or error
  static gboolean _dev_pixelpipe_process_rec(dt_dev_pixelpipe_t *pipe,
-@@ -2436,4 +2454,5 @@
+@@ -2436,4 +2474,5 @@
                                         output, out_format, NULL, FALSE))
      {
 +      if(!*output) return TRUE;
        if(roi_in.scale == 1.0f)
        {
-@@ -2593,4 +2612,22 @@
+@@ -2593,4 +2632,22 @@
    piece->processed_roi_out = *roi_out;
  
 +  dt_mobile_export_timing_t *timing = dt_mobile_current_export_timing();
@@ -82,14 +145,14 @@
 +
    if(_dev_pixelpipe_process_rec(pipe, dev, &input, &cl_mem_input, &input_format, &roi_in,
                                  g_list_previous(modules),
-@@ -2598,4 +2635,6 @@
+@@ -2598,4 +2655,6 @@
      return TRUE;
  
 +  if(timing) timing->current.lookup_us = lookup_us;
 +  const gint64 module_start = timing ? g_get_monotonic_time() - lookup_us : 0;
    /*  finally we don't recurse any longer but process modules in correct iop_order.
  
-@@ -2640,7 +2679,24 @@
+@@ -2640,7 +2699,24 @@
                                  && !memcmp(&roi_in, roi_out, sizeof(struct dt_iop_roi_t));
  
 +  if(pipe->mobile_raw_export && !cl_mem_input)
@@ -114,7 +177,28 @@
 +  if(!*output) return TRUE;
  
    dt_times_t start;
-@@ -3572,4 +3628,8 @@
+@@ -3479,5 +3555,5 @@
+         if(_pixelpipe_process_on_CPU(pipe, dev, input, input_format, &roi_in, output,
+                                      out_format,
+-                                     roi_out, module, piece, &tiling, &pixelpipe_flow, pos))
++                                     roi_out, module, piece, &tiling, &pixelpipe_flow, pos, FALSE))
+           return TRUE;
+       }
+@@ -3516,5 +3592,5 @@
+       if(_pixelpipe_process_on_CPU(pipe, dev, input, input_format, &roi_in,
+                                    output, out_format, roi_out,
+-                                   module, piece, &tiling, &pixelpipe_flow, pos))
++                                   module, piece, &tiling, &pixelpipe_flow, pos, FALSE))
+         return TRUE;
+     }
+@@ -3529,5 +3605,5 @@
+     if(_pixelpipe_process_on_CPU(pipe, dev, input, input_format, &roi_in,
+                                  output, out_format, roi_out,
+-                                 module, piece, &tiling, &pixelpipe_flow, pos))
++                                 module, piece, &tiling, &pixelpipe_flow, pos, FALSE))
+       return TRUE;
+   }
+@@ -3572,4 +3648,8 @@
    // in case we get this buffer from the cache in the future, cache some stuff:
    **out_format = piece->dsc_out = pipe->dsc;
 +  _mobile_module_elapsed(timing, module, module_start, FALSE);

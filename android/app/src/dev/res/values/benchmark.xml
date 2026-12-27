@@ -52,4 +52,21 @@
     <string name="b1_controls">Controls (ms)</string>
     <string name="b1_build_controls">Generate</string>
     <string name="b1_read_controls">Read or parse</string>
+    <string name="b1_lookup">Cache lookup</string>
+    <string name="b1_transform">Color conversion</string>
+    <string name="b1_histogram">Histogram</string>
+    <string name="b1_kernel">Module execution</string>
+    <string name="b1_profile">Color profile</string>
+    <string name="b1_look">DNG look table</string>
+    <string name="b1_encode">Output encoding</string>
+    <string name="b1_blend">Blending</string>
+    <string name="b1_workers">Time summed across parallel tiles (ms). Some tiles run at the same time.</string>
+    <string name="b1_load">Load tiles</string>
+    <string name="b1_green">Green interpolation</string>
+    <string name="b1_refine">Refine colors</string>
+    <string name="b1_derivative">Directional gradients</string>
+    <string name="b1_select">Select directions</string>
+    <string name="b1_geometry">Crop geometry</string>
+    <string name="b1_scalar">Parameters</string>
+    <string name="b1_detail">Other controls</string>
 </resources>

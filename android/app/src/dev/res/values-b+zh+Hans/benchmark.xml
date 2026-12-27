@@ -52,4 +52,21 @@
     <string name="b1_controls">控件（毫秒）</string>
     <string name="b1_build_controls">生成数据</string>
     <string name="b1_read_controls">读取或解析</string>
+    <string name="b1_lookup">查询缓存</string>
+    <string name="b1_transform">色彩转换</string>
+    <string name="b1_histogram">直方图</string>
+    <string name="b1_kernel">模块执行</string>
+    <string name="b1_profile">色彩配置文件</string>
+    <string name="b1_look">DNG 外观表</string>
+    <string name="b1_encode">输出编码</string>
+    <string name="b1_blend">混合</string>
+    <string name="b1_workers">并行分块耗时总和（毫秒）。部分分块同时处理。</string>
+    <string name="b1_load">加载分块</string>
+    <string name="b1_green">绿色插值</string>
+    <string name="b1_refine">优化颜色</string>
+    <string name="b1_derivative">方向梯度</string>
+    <string name="b1_select">选择方向</string>
+    <string name="b1_geometry">裁剪尺寸</string>
+    <string name="b1_scalar">参数</string>
+    <string name="b1_detail">其他控件</string>
 </resources>

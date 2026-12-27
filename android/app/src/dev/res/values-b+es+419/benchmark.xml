@@ -52,4 +52,21 @@
     <string name="b1_controls">Controles (ms)</string>
     <string name="b1_build_controls">Generar</string>
     <string name="b1_read_controls">Leer o analizar</string>
+    <string name="b1_lookup">Consultar caché</string>
+    <string name="b1_transform">Convertir color</string>
+    <string name="b1_histogram">Histograma</string>
+    <string name="b1_kernel">Ejecutar módulo</string>
+    <string name="b1_profile">Perfil de color</string>
+    <string name="b1_look">Tabla de aspecto DNG</string>
+    <string name="b1_encode">Codificar salida</string>
+    <string name="b1_blend">Fusión</string>
+    <string name="b1_workers">Suma de tiempos de los bloques en paralelo (ms). Algunos se ejecutan a la vez.</string>
+    <string name="b1_load">Cargar bloques</string>
+    <string name="b1_green">Interpolar verde</string>
+    <string name="b1_refine">Refinar colores</string>
+    <string name="b1_derivative">Gradientes direccionales</string>
+    <string name="b1_select">Elegir direcciones</string>
+    <string name="b1_geometry">Geometría de recorte</string>
+    <string name="b1_scalar">Parámetros</string>
+    <string name="b1_detail">Otros controles</string>
 </resources>

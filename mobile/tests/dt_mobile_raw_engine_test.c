@@ -31,16 +31,22 @@ static void measure_export(void *context, const char *op, int instance, int64_t 
   raw_measurements *sample = context;
   sample->invalid += instance < 0 || reused || parts->lookup_us
     || parts->input_us + parts->process_us + parts->finish_us + parts->copy_us > elapsed_us;
+  sample->invalid += parts->transform_us + parts->histogram_us > parts->input_us
+    || parts->kernel_us > parts->process_us || parts->blend_us > parts->finish_us
+    || parts->profile_us + parts->look_us + parts->encode_us > parts->kernel_us
+    || parts->direct_bands > parts->bands || (parts->direct_bands && strcmp(op, "colorout"));
   if(!strcmp(op, "demosaic"))
   {
     sample->demosaic++;
     sample->invalid += !parts->calls || !parts->bands || !parts->interpolate_us
-      || parts->interpolate_us + parts->border_us + parts->resample_us > parts->process_us;
+      || parts->interpolate_us + parts->border_us + parts->resample_us > parts->kernel_us;
   }
   else if(!strcmp(op, "colorout"))
   {
     sample->output++;
     sample->invalid += !parts->calls || (parts->bands && parts->calls != parts->bands);
+    sample->invalid += !parts->profile_us || !parts->kernel_us
+      || (parts->direct_bands && (parts->direct_bands != parts->bands || parts->copy_us));
   }
 }
 

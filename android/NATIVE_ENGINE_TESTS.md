@@ -468,6 +468,11 @@ Inside `controlsNs`, `controlsBuildNs` measures native control generation,
 covers the snapshot comparison and any JSON parsing. A `controlsReused`
 value of true means the complete UTF-8 payload matched one of the last
 two cached descriptions. A bitmap hit and a controls hit are independent.
+Within `controlsBuildNs`, `controlsGeometryNs` covers the crop input check,
+`controlsScalarNs` covers parameters and editor actions, `controlsBlendingNs`
+covers blend and mask options, and `controlsDetailNs` covers the remaining
+controls such as curves, white balance and lens metadata. Lock acquisition,
+module labels and the final string copy are outside these four intervals.
 
 Each preview entry and `diagnostics.exportStages` contain a `modules` array
 in processing order. Each row records the operation (`op`), its `instance`,
@@ -492,6 +497,18 @@ nanoseconds accumulate across calls and fall within `elapsedNs`.
 - `copyNs` covers writing completed export bands back to the image.
 - `calls` counts CPU processing calls. `bands` counts demosaic passes
   over image regions or export bands. A single call can span many bands.
+- `directBands` counts export bands where colorout writes the finished
+  pixels into the consumed input after converting RGB to Lab in scratch.
+  Those bands do not require a copy back.
+- `inputDetails.transformNs` and `inputDetails.histogramNs` measure the
+  input color conversion and histogram steps within `inputNs`.
+  `processDetails.kernelNs` measures the module callback, including any
+  internal tiling. `finishDetails.blendNs` covers blend preparation and
+  application within `finishNs`.
+- In `processDetails`, `profileNs` covers the input or output color profile
+  conversion. Input color also records `dngLookNs` for the DNG look table.
+  Output color records `encodeNs` for output transfer and clipping. The
+  PNG encoder has its own `pngEncodeNs` outside the pixel pipeline.
 
 For demosaicing, `stages.processDetails` breaks down part of `processNs`
 into `interpolateNs`, `borderNs`, `resampleNs` and `storeNs` (preview cache
@@ -499,6 +516,15 @@ write). A step can be zero if skipped or measured inside another step,
 for example when an algorithm handles borders during interpolation.
 Setup and dispatch can leave some time unclassified. Avoid adding any
 nested timings to their parent.
+
+For Markesteijn, `processDetails.skippedRows` counts overlapping output
+rows discarded by outer tiling. Input samples on those rows are still
+available to the interpolation kernel. The separate `stages.tileWorkers`
+object sums elapsed time across parallel tiles for loading (`loadNs`),
+green interpolation (`greenNs`), refining the colors (`refineNs`),
+directional derivatives (`derivativeNs`) and direction selection
+(`selectNs`). These intervals can overlap across threads. Compare them
+with each other and use `interpolateNs` for the elapsed time on the phone.
 
 Compare reports from this mode using the same physical phone and conditions.
 Sessions reopen within the same app process. Cold and warm activity starts,

@@ -95,6 +95,41 @@ class BenchmarkSuiteTest {
         assertTrue(moduleDurations(report, "absent").isEmpty())
     }
 
+    @Test fun keepsParallelTileWorkSeparateFromModuleWallTimeAndColorSteps() {
+        val sample = ModuleTimings()
+        val parts = longArrayOf(21, 350, 15, 0, 0, 240, 7, 90, 3, 1, 50, 16, 1, 348, 8, 0, 1176,
+            90, 110, 150, 100, 220, 0, 0, 0)
+        sample.record("demosaic", 0, 400, false, parts)
+        val color = LongArray(25).apply {
+            this[0] = 20
+            this[9] = 6
+            this[10] = 6
+            this[11] = 19
+            this[15] = 6
+            this[22] = 55
+            this[24] = 4
+        }
+        sample.record("colorout", 0, 92, false, color)
+        sample.record("colorin", 1, 31, false, LongArray(25).apply { this[22] = 18; this[23] = 9 })
+        val trace = PreviewMeasurement { _, _, _, _ -> error("unused") }
+        trace.durations["controlsGeometryNs"] = 10L
+        val report = sample.previewReport(trace)
+        assertEquals(10L, report.getLong("controlsGeometryNs"))
+        fun value(key: String) = moduleDurations(report, key)
+        assertEquals(400L, moduleDurations(report).getValue("demosaic"))
+        assertEquals(1176L, value("skippedRows").getValue("demosaic"))
+        assertEquals(mapOf("demosaic" to 220L), value("selectNs"))
+        assertEquals(348L, value("kernelNs").getValue("demosaic"))
+        assertEquals(8L, value("blendNs").getValue("demosaic"))
+        assertEquals(19L, value("transformNs").getValue("colorout"))
+        assertEquals(6L, value("directBands").getValue("colorout"))
+        assertEquals(mapOf("colorout" to 55L, "colorin@1" to 18L), value("profileNs"))
+        assertEquals(mapOf("colorout" to 4L), value("encodeNs"))
+        assertEquals(mapOf("colorin@1" to 9L), value("dngLookNs"))
+        sample.record("demosaic", 1, 0, false, LongArray(24))
+        assertTrue(runCatching { sample.report() }.isFailure)
+    }
+
     @Test fun exportStagesPreserveNanosecondsAndRejectIncompleteMeasurements() {
         val sample = ExportMeasurement { _, _, _, _ -> error("unused") }
         sample.nativeNs = 6_200_000_000L

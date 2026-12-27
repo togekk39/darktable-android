@@ -15,6 +15,7 @@
 #include "dt_mobile_parameter_policy.h"
 #include "dt_mobile_crop_validation.h"
 #include "dt_mobile_export.h"
+#include "imageio/export_timing.h"
 #include "imageio/imageio_module.h"
 #include "imageio/imageio_common.h"
 #include "mobile/adapters/imageio/context.inc"
@@ -49,6 +50,7 @@ struct dt_mobile_engine { dt_imgid_t image_id; dt_develop_t develop; atomic_bool
   GHashTable *instance_priorities;
   GBytes *crop_geometry_key;
   GHashTable *crop_input_sizes;
+  GHashTable *crop_overrides;
   GHashTable *parameter_cache;
   size_t parameter_bytes;
   int preview_max_width, preview_max_height;
@@ -446,12 +448,22 @@ dt_mobile_status dt_mobile_engine_open(const char *path, dt_mobile_engine **out,
 static void json_string(GString *json, const char *text)
 {
   g_string_append_c(json, '"');
-  for(const unsigned char *p = (const unsigned char *)(text ? text : ""); *p; p++)
+  const char *start = text ? text : "";
+  const char *p = start;
+  for(; *p; p++)
   {
-    if(*p == '"' || *p == '\\') g_string_append_c(json, '\\');
-    if(*p < 0x20) g_string_append_printf(json, "\\u%04x", *p);
-    else g_string_append_c(json, *p);
+    const unsigned char c = *p;
+    if(c >= 0x20 && c != '"' && c != '\\') continue;
+    g_string_append_len(json, start, p - start);
+    if(c < 0x20) g_string_append_printf(json, "\\u%04x", c);
+    else
+    {
+      g_string_append_c(json, '\\');
+      g_string_append_c(json, c);
+    }
+    start = p + 1;
   }
+  g_string_append_len(json, start, p - start);
   g_string_append_c(json, '"');
 }
 
@@ -1131,15 +1143,24 @@ static void update_crop_input_sizes(dt_mobile_engine *engine, const dt_imageio_p
   const int dimensions[] = { engine->develop.image_storage.width, engine->develop.image_storage.height };
   g_byte_array_append(key, (const guint8 *)dimensions, sizeof(dimensions));
   gboolean has_crop = FALSE;
+  if(!engine->crop_overrides) engine->crop_overrides = g_hash_table_new(g_direct_hash, g_direct_equal);
   for(const GList *item = engine->develop.iop; item; item = item->next)
   {
     const dt_iop_module_t *module = item->data;
-    gpointer native_roi = NULL;
     if(!strcmp(module->op, "crop")) has_crop = TRUE;
     /* Modules without this exported callback use imageop.c's pass-through
      * implementation. Include every original override, not a hand-maintained
      * list of tools which happen to change dimensions in today's source. */
-    if(!module->module || !g_module_symbol(module->module, "modify_roi_out", &native_roi)) continue;
+    if(!module->module) continue;
+    // Plugin exports are stable for the session. Remember misses too.
+    gpointer overrides = NULL;
+    if(!g_hash_table_lookup_extended(engine->crop_overrides, module->module, NULL, &overrides))
+    {
+      gpointer native_roi = NULL;
+      overrides = GINT_TO_POINTER(g_module_symbol(module->module, "modify_roi_out", &native_roi));
+      g_hash_table_insert(engine->crop_overrides, module->module, overrides);
+    }
+    if(!overrides) continue;
     g_byte_array_append(key, (const guint8 *)module->op, strlen(module->op) + 1);
     const int identity[] = { module->multi_priority, module->enabled, module->params_size };
     g_byte_array_append(key, (const guint8 *)identity, sizeof(identity));
@@ -1509,9 +1530,11 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
   *json = NULL;
   dt_mobile_status status = begin_operation(engine, error, error_size);
   if(status != DT_MOBILE_OK) return status;
+  dt_mobile_export_timing_t *timing = dt_mobile_current_export_timing();
+  const gint64 geometry = timing ? g_get_monotonic_time() : 0;
   update_crop_input_sizes(engine, NULL);
-  // modules in the same colorspace share the blend menu for this read
-  char *choices[DEVELOP_BLEND_CS_RGB_SCENE + 1] = { 0 };
+  if(timing) timing->geometry_us += g_get_monotonic_time() - geometry;
+  mobile_blend_menu menus[DEVELOP_BLEND_CS_RGB_SCENE + 1] = { 0 };
   GString *description = g_string_new("[");
   gboolean first = TRUE;
   for(GList *item = engine->develop.iop; item; item = g_list_next(item))
@@ -1543,10 +1566,13 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
                            module->hide_enable_button ? "false" : "true",
                            can_create_instance(engine, module) ? "true" : "false");
     parameter_json fields = { description, TRUE };
+    const gint64 scalar = timing ? g_get_monotonic_time() : 0;
     append_scalar_controls(engine, module, &fields);
     append_mobile_lens_parameters(module, &fields);
     append_mobile_editor_actions(module, &fields);
-    append_mobile_blending_parameters(module, &fields, choices);
+    const gint64 blending = timing ? g_get_monotonic_time() : 0;
+    append_mobile_blending_parameters(module, &fields, menus);
+    const gint64 details = timing ? g_get_monotonic_time() : 0;
     append_mobile_zone_parameters(module, &fields);
     append_mobile_mask_parameters(module, &fields);
     append_mobile_liquify_parameters(module, &fields);
@@ -1561,8 +1587,18 @@ dt_mobile_status dt_mobile_engine_modules(dt_mobile_engine *engine, char **json,
     g_string_append_printf(description, ",\"canReset\":%s",
       module->default_params && module->params && module->params_size > 0 ? "true" : "false");
     g_string_append_c(description, '}');
+    if(timing)
+    {
+      timing->scalar_us += blending - scalar;
+      timing->blending_us += details - blending;
+      timing->detail_us += g_get_monotonic_time() - details;
+    }
   }
-  for(size_t i = 0; i < G_N_ELEMENTS(choices); i++) g_free(choices[i]);
+  for(size_t i = 0; i < G_N_ELEMENTS(menus); i++)
+  {
+    g_free(menus[i].choices);
+    g_free(menus[i].common);
+  }
   g_string_append_c(description, ']');
   status = finish_json(description, json, error, error_size);
   end_operation(engine);
@@ -2519,6 +2555,7 @@ void dt_mobile_engine_close(dt_mobile_engine *engine)
   g_clear_pointer(&engine->instance_priorities, g_hash_table_unref);
   g_clear_pointer(&engine->crop_geometry_key, g_bytes_unref);
   g_clear_pointer(&engine->crop_input_sizes, g_hash_table_unref);
+  g_clear_pointer(&engine->crop_overrides, g_hash_table_unref);
   g_clear_pointer(&engine->parameter_cache, g_hash_table_unref);
   dt_dev_cleanup(&engine->develop);
   pthread_mutex_unlock(&engine_work_lock);

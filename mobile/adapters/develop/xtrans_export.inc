@@ -64,6 +64,7 @@ static gboolean _mobile_process_bands(dt_dev_pixelpipe_iop_t *piece,
   pipe->cache.hash[other] = DT_INVALID_HASH;
   float *scratch = pipe->cache.data[other];
   const gboolean flip = dt_iop_module_is(module, "flip");
+  const gboolean colorout = dt_iop_module_is(module, "colorout") && input_format->cst == IOP_CS_RGB;
   dt_mobile_module_timing_t *parts = dt_mobile_module_timing();
   dt_times_t start;
   dt_get_perf_times(&start);
@@ -72,6 +73,7 @@ static gboolean _mobile_process_bands(dt_dev_pixelpipe_iop_t *piece,
     if(_pipe_has_shutdown(pipe)) return TRUE;
     const int count = flip && end - y > 2 * rows ? 2 : 1;
     const int height = count == 2 ? rows : MIN(flip ? 2 * rows : rows, end - y);
+    gboolean direct = FALSE;
     const size_t stride = (size_t)full->width * 4;
     // finish reading both ends before replacing either one. A final
     // unpaired strip fits in the combined scratch space
@@ -92,8 +94,19 @@ static gboolean _mobile_process_bands(dt_dev_pixelpipe_iop_t *piece,
       module->tiling_callback(module, piece, &source, &roi, &tiling);
       dt_pixelpipe_flow_t flow = PIXELPIPE_FLOW_NONE | PIXELPIPE_FLOW_HISTOGRAM_NONE;
       if(_pixelpipe_process_on_CPU(pipe, dev, band, input_format, &source, &target,
-                                   &format, &roi, module, piece, &tiling, &flow, pos))
+                                   &format, &roi, module, piece, &tiling, &flow, pos, colorout))
         return TRUE;
+      direct = target == band;
+    }
+    if(direct)
+    {
+      if(parts)
+      {
+        parts->bands++;
+        parts->direct_bands++;
+      }
+      y += height;
+      continue;
     }
     const gint64 copy_start = parts ? g_get_monotonic_time() : 0;
     dt_iop_image_copy_by_size(input + stride * y, scratch, full->width, height, 4);
