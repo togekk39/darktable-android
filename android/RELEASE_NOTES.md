@@ -3,6 +3,14 @@
 
 ## Unreleased
 
+- Fujifilm X-Trans previews and full-size exports skip work on overlapping
+  rows. DNG and RAF exports can avoid an extra image copy during color
+  conversion. Undo and Redo spend less time looking up lens corrections.
+
+- The development build's RAW quick check shows more detail for color
+  conversion, demosaicing, blending and control updates. It lists time
+  spent on parallel tiles separately from elapsed time.
+
 - Full-size DNG and RAF exports can use less memory during rotation,
   demosaicing and color processing. Fujifilm X-Trans previews reuse
   sampling positions across rows. Undo and Redo can skip decoding
